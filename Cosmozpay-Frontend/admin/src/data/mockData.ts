@@ -15,7 +15,6 @@ export const mockData = {
     blacklistEntries: 0,
   },
   support: [] as MockRow[],
-  notifications: [] as MockRow[],
   reports: {
     userGrowth: [] as MockRow[],
     transactionTrends: [] as MockRow[],

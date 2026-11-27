@@ -79,22 +79,6 @@ export interface BannerItem {
   endDate: string;
 }
 
-export interface NotificationPayload {
-  title: string;
-  message: string;
-  type: 'Push' | 'In-App' | 'Email' | 'SMS' | 'Broadcast';
-  audience: string;
-  preview: string;
-  unread?: boolean;
-}
-
-export interface NotificationItem extends NotificationPayload {
-  id: string;
-  status: 'Sent' | 'Scheduled' | 'Draft';
-  sentDate: string;
-  unread: boolean;
-}
-
 export interface KycRecord {
   id: string;
   user: string;
@@ -275,11 +259,6 @@ const createState = () => {
     { id: 'BN002', title: 'Gift Card Offer', image: '/images/banner2.jpg', active: true, order: 2, startDate: '2026-01-05', endDate: '2026-01-15' },
   ];
 
-  const baseNotifications: NotificationItem[] = [
-    { id: 'NT001', title: 'Glo 2GB', message: 'Get GLO 2GB for ₦300 today', type: 'Push', audience: 'All Users', preview: 'In-app popup', status: 'Sent', sentDate: '2026-01-05', unread: false },
-    { id: 'NT002', title: 'MTN SME Data', message: 'MTN SME data is back', type: 'In-App', audience: 'Active Users', preview: 'Banner', status: 'Scheduled', sentDate: '2026-01-06', unread: false },
-  ];
-
   const baseKyc: KycRecord[] = mockData.kyc.map((item, index) => ({
     ...item,
     userId: index + 1,
@@ -308,7 +287,7 @@ const createState = () => {
     ],
   };
 
-  return { transactions: baseTransactions, ledger: baseLedger, services: baseServices, banners: baseBanners, notifications: baseNotifications, kyc: baseKyc, fraud: baseFraud };
+  return { transactions: baseTransactions, ledger: baseLedger, services: baseServices, banners: baseBanners, kyc: baseKyc, fraud: baseFraud };
 };
 
 const state = createState();
@@ -336,8 +315,6 @@ export const adminMockService = {
   async deleteService(serviceId: string) { await wait(); state.services = state.services.filter((item) => item.id !== serviceId); return true; },
   async fetchBanners() { await wait(); return state.banners; },
   async updateBanner(bannerId: string, updates: Partial<BannerItem>) { await wait(); const banner = state.banners.find((item) => item.id === bannerId); if (!banner) return null; Object.assign(banner, updates); return banner; },
-  async fetchNotifications() { await wait(); return state.notifications; },
-  async createNotification(payload: NotificationPayload) { await wait(); const notification: NotificationItem = { ...payload, id: `NT${Date.now()}`, status: 'Sent', sentDate: new Date().toISOString().slice(0, 10), unread: true }; state.notifications.unshift(notification); return notification; },
   async fetchKyc() { await wait(); return state.kyc; },
   async updateKyc(kycId: string, action: 'approve' | 'reject' | 'resubmit') { await wait(); const item = state.kyc.find((row) => row.id === kycId); if (!item) return null; if (action === 'approve') { item.status = 'Approved'; item.approvedDate = new Date().toISOString().slice(0, 10); } if (action === 'reject') { item.status = 'Rejected'; item.reason = 'Needs clearer document'; } if (action === 'resubmit') { item.status = 'Resubmission'; item.reason = 'Please reupload'; } return item; },
   async fetchFraud() { await wait(); return state.fraud; },
