@@ -7,41 +7,32 @@ import * as catalogue from '../services/adminCatalogue';
 
 vi.mock('../auth/AdminAuthContext', () => ({ useAdminAuth: vi.fn() }));
 vi.mock('../services/adminCatalogue', () => ({
-  createFamily: vi.fn(),
   createPrice: vi.fn(),
-  createProduct: vi.fn(),
-  deactivatePrice: vi.fn(),
-  fetchCurrentPrice: vi.fn(),
   fetchFamilies: vi.fn(),
   fetchPrices: vi.fn(),
   fetchProducts: vi.fn(),
   fetchSyncCapabilities: vi.fn(),
-  fetchSyncRun: vi.fn(),
   fetchSyncRuns: vi.fn(),
   fetchVariants: vi.fn(),
   revisePrice: vi.fn(),
   triggerSync: vi.fn(),
-  updateFamily: vi.fn(),
   updateProduct: vi.fn(),
-  updateVariantAvailability: vi.fn(),
 }));
 
 const adminAuth = vi.mocked(useAdminAuth);
 const fetchFamilies = vi.mocked(catalogue.fetchFamilies);
-const fetchProducts = vi.mocked(catalogue.fetchProducts);
 const fetchPrices = vi.mocked(catalogue.fetchPrices);
+const fetchProducts = vi.mocked(catalogue.fetchProducts);
 const fetchSyncCapabilities = vi.mocked(catalogue.fetchSyncCapabilities);
 const fetchSyncRuns = vi.mocked(catalogue.fetchSyncRuns);
+const fetchVariants = vi.mocked(catalogue.fetchVariants);
 const createPrice = vi.mocked(catalogue.createPrice);
-const deactivatePrice = vi.mocked(catalogue.deactivatePrice);
-const updateProduct = vi.mocked(catalogue.updateProduct);
+const revisePrice = vi.mocked(catalogue.revisePrice);
 const triggerSync = vi.mocked(catalogue.triggerSync);
-const fetchCurrentPrice = vi.mocked(catalogue.fetchCurrentPrice);
-const updateFamily = vi.mocked(catalogue.updateFamily);
-const updateVariantAvailability = vi.mocked(catalogue.updateVariantAvailability);
+const updateProduct = vi.mocked(catalogue.updateProduct);
 
 const family: catalogue.ProductFamily = {
-  id: 'family-1',
+  id: 'family-airtime',
   code: 'airtime',
   name: 'Airtime',
   description: 'Mobile airtime',
@@ -53,18 +44,18 @@ const family: catalogue.ProductFamily = {
 };
 
 const product: catalogue.CustomerProduct = {
-  id: 'product-1',
+  id: 'product-airtime-100',
   family_id: family.id,
   family_code: family.code,
   family_name: family.name,
   code: 'airtime-100',
-  name: 'Airtime 100',
-  description: 'One hundred units',
+  name: 'MTN 100',
+  description: 'Customer airtime product',
   currency: 'NGN',
   service_mode: 'fixed_package',
   is_active: true,
   sort_order: 1,
-  network_identifier: 'mtn',
+  network_identifier: 'MTN',
   denomination: '100',
   validity_days: null,
   validity_unit: null,
@@ -73,7 +64,7 @@ const product: catalogue.CustomerProduct = {
   card_country: null,
   card_format: null,
   display_metadata: null,
-  provider_variant_count: 2,
+  provider_variant_count: 1,
   selling_price_count: 1,
   created_at: '2026-01-01T00:00:00Z',
   updated_at: '2026-01-01T00:00:00Z',
@@ -97,7 +88,7 @@ const sellingPrice: catalogue.SellingPrice = {
   is_active: true,
   effective_status: 'current',
   revision: 1,
-  evidence_note: null,
+  evidence_note: 'Approved customer price',
   created_by: 'admin-1',
   updated_by: 'admin-1',
   created_at: '2026-01-01T00:00:00Z',
@@ -113,12 +104,12 @@ const variant: catalogue.ProviderVariant = {
   family_code: family.code,
   provider_id: 'provider-1',
   provider_code: 'aidapay',
-  provider_name: 'Aidapay',
-  provider_package_identifier: 'airtime-100-mtn',
-  provider_package_name: 'MTN Airtime 100',
+  provider_name: 'AidaPay',
+  provider_package_identifier: 'airtime-mtn-100',
+  provider_package_name: 'MTN 100',
   provider_service_identifier: null,
   provider_network_identifier: 'mtn',
-  source_metadata: { display_name: 'MTN Airtime' },
+  source_metadata: { apiKey: 'must-not-be-rendered' },
   is_available: true,
   priority: 1,
   last_synced_at: '2026-01-01T00:00:00Z',
@@ -132,7 +123,7 @@ const syncRun: catalogue.SyncRun = {
   id: 'run-1',
   provider_id: 'provider-1',
   provider_code: 'aidapay',
-  provider_name: 'Aidapay',
+  provider_name: 'AidaPay',
   product_family_id: family.id,
   product_family_code: family.code,
   product_family_name: family.name,
@@ -150,7 +141,7 @@ const syncRun: catalogue.SyncRun = {
 const capabilities: catalogue.SyncCapability[] = [
   {
     provider_code: 'aidapay',
-    family_code: 'data',
+    family_code: 'airtime',
     supported: true,
     implementation_status: 'verified implementation',
     live_api_verified: false,
@@ -158,7 +149,7 @@ const capabilities: catalogue.SyncCapability[] = [
   },
   {
     provider_code: 'vtung',
-    family_code: 'data',
+    family_code: 'airtime',
     supported: false,
     implementation_status: 'excluded',
     live_api_verified: false,
@@ -167,7 +158,13 @@ const capabilities: catalogue.SyncCapability[] = [
 ];
 
 function page<T>(items: T[], pageNumber = 1): catalogue.AdminPage<T> {
-  return { items, page: pageNumber, page_size: 20, total: items.length, total_pages: items.length ? 1 : 0 };
+  return {
+    items,
+    page: pageNumber,
+    page_size: 100,
+    total: items.length,
+    total_pages: items.length ? 1 : 0,
+  };
 }
 
 function authState(role = 'admin'): ReturnType<typeof useAdminAuth> {
@@ -186,176 +183,245 @@ function renderPage() {
   return render(<MemoryRouter><ProductsPage /></MemoryRouter>);
 }
 
-describe('Admin product catalogue page', () => {
+describe('Admin Products experience', () => {
   beforeEach(() => {
     adminAuth.mockReturnValue(authState());
     fetchFamilies.mockReset().mockResolvedValue(page([family]));
     fetchProducts.mockReset().mockResolvedValue(page([product]));
+    fetchVariants.mockReset().mockResolvedValue(page([variant]));
     fetchPrices.mockReset().mockResolvedValue(page([sellingPrice]));
     fetchSyncCapabilities.mockReset().mockResolvedValue(capabilities);
     fetchSyncRuns.mockReset().mockResolvedValue(page([syncRun]));
-    vi.mocked(catalogue.fetchVariants).mockReset().mockResolvedValue(page([]));
-    vi.mocked(catalogue.fetchSyncRun).mockReset().mockResolvedValue(syncRun);
     updateProduct.mockReset().mockResolvedValue(product);
-    updateFamily.mockReset().mockResolvedValue(family);
-    updateVariantAvailability.mockReset().mockResolvedValue(variant);
+    revisePrice.mockReset().mockResolvedValue(sellingPrice);
     createPrice.mockReset().mockResolvedValue(sellingPrice);
-    deactivatePrice.mockReset().mockResolvedValue({ ...sellingPrice, is_active: false, effective_status: 'inactive' });
     triggerSync.mockReset().mockResolvedValue(syncRun);
-    fetchCurrentPrice.mockReset().mockResolvedValue(sellingPrice);
   });
 
-  afterEach(() => {
-    cleanup();
-    vi.unstubAllGlobals();
-  });
+  afterEach(() => cleanup());
 
-  it('renders API-backed products without the old catalogue, provider-price, or banner mocks', async () => {
+  it('shows familiar default categories and real catalogue data in the primary price table', async () => {
     renderPage();
 
-    expect(await screen.findByText('airtime-100 · mtn')).toBeTruthy();
-    expect(screen.getByText('Airtime 100')).toBeTruthy();
-    expect(screen.queryByText('Home Banner Management')).toBeNull();
-    expect(screen.queryByText('Backend price')).toBeNull();
-    expect(fetchProducts).toHaveBeenCalledWith({
-      page: 1,
-      page_size: 20,
-      family_id: undefined,
-      is_active: undefined,
-      search: undefined,
-    });
+    for (const label of ['Airtime', 'Data', 'Electricity', 'TV Subscription', 'Education', 'Gift Cards']) {
+      expect(screen.getByRole('button', { name: `Products category ${label}` })).toBeTruthy();
+    }
+
+    expect(await screen.findByText('MTN 100')).toBeTruthy();
+    expect(screen.getByText('NGN 100.00')).toBeTruthy();
+    expect(screen.getByText('Available')).toBeTruthy();
+    expect(screen.getByText('Enabled')).toBeTruthy();
+    expect(screen.queryByRole('tab', { name: 'Families' })).toBeNull();
   });
 
-  it('submits product edits to the API and refreshes the displayed catalogue', async () => {
+  it.each([
+    ['Airtime', 'airtime', 'Airtime'],
+    ['Data', 'data', 'Data'],
+    ['Electricity', 'electricity', 'Electricity'],
+    ['TV Subscription', 'tv', 'TV and Cable'],
+    ['Education', 'education', 'Education'],
+    ['Gift Cards', 'gift_cards', 'Gift Cards'],
+  ])('organizes actual %s family records under the familiar category', async (label, code, name) => {
+    const categoryFamily = { ...family, id: `family-${code}`, code, name };
+    const categoryProduct = {
+      ...product,
+      id: `product-${code}`,
+      family_id: categoryFamily.id,
+      family_code: code,
+      family_name: name,
+      code: `configured-${code}`,
+      name: 'Configured product',
+      network_identifier: null,
+    };
+    fetchFamilies.mockResolvedValue(page([categoryFamily]));
+    fetchProducts.mockImplementation(async ({ family_id }) => (
+      page(family_id === categoryFamily.id ? [categoryProduct] : [])
+    ));
+    fetchVariants.mockResolvedValue(page([]));
+    fetchPrices.mockResolvedValue(page([]));
+
     renderPage();
-    await screen.findByText('airtime-100 · mtn');
-    fireEvent.click(screen.getByRole('button', { name: 'Details / edit' }));
+    fireEvent.click(screen.getByRole('button', { name: `Products category ${label}` }));
 
-    const dialog = screen.getByRole('dialog', { name: 'Edit Airtime 100' });
-    fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'Airtime 100 Updated' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save product' }));
+    expect(await screen.findByText('Configured product')).toBeTruthy();
+  });
 
-    await waitFor(() => expect(updateProduct).toHaveBeenCalledWith('product-1', expect.objectContaining({
-      name: 'Airtime 100 Updated',
-      family_id: 'family-1',
-      is_active: true,
-    })));
-    await waitFor(() => expect(fetchProducts).toHaveBeenCalledTimes(2));
-  }, 30000);
+  it('keeps all four Airtime and Data networks visible when there are no matching products', async () => {
+    fetchProducts.mockResolvedValue(page([]));
+    fetchVariants.mockResolvedValue(page([]));
+    fetchPrices.mockResolvedValue(page([]));
+    renderPage();
 
-  it('preserves read access while hiding mutation controls for a read-only role', async () => {
+    await screen.findByText(/No airtime products mapped/);
+    fireEvent.click(screen.getByRole('button', { name: 'Products category Data' }));
+
+    await screen.findByText(/No data products mapped for these networks/);
+    for (const network of ['MTN', 'Airtel', 'Glo', '9mobile']) {
+      expect(screen.getByRole('button', { name: network })).toBeTruthy();
+    }
+  });
+
+  it('filters actual Data plans by network without hiding the other network choices', async () => {
+    const dataFamily = { ...family, id: 'family-data', code: 'data', name: 'Data' };
+    const dataProduct = {
+      ...product,
+      id: 'product-data-mtn',
+      family_id: dataFamily.id,
+      family_code: dataFamily.code,
+      family_name: dataFamily.name,
+      code: 'mtn-1gb',
+      name: 'MTN 1GB',
+      network_identifier: 'MTN',
+    };
+    const dataVariant = {
+      ...variant,
+      id: 'variant-data-mtn',
+      product_id: dataProduct.id,
+      product_code: dataProduct.code,
+      product_name: dataProduct.name,
+      family_id: dataFamily.id,
+      family_code: dataFamily.code,
+      provider_network_identifier: 'mtn-data',
+    };
+    fetchFamilies.mockResolvedValue(page([dataFamily]));
+    fetchProducts.mockResolvedValue(page([dataProduct]));
+    fetchVariants.mockResolvedValue(page([dataVariant]));
+    fetchPrices.mockResolvedValue(page([{ ...sellingPrice, product_id: dataProduct.id, product_code: dataProduct.code, product_name: dataProduct.name, family_id: dataFamily.id, family_code: dataFamily.code }]));
+
+    renderPage();
+    fireEvent.click(screen.getByRole('button', { name: 'Products category Data' }));
+
+    expect(await screen.findByText('MTN 1GB')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Airtel' }));
+    await screen.findByText(/No data products mapped for Airtel/);
+    for (const network of ['MTN', 'Airtel', 'Glo', '9mobile']) {
+      expect(screen.getByRole('button', { name: network })).toBeTruthy();
+    }
+  });
+
+  it('never labels a product available when its provider mapping is missing', async () => {
+    fetchVariants.mockResolvedValue(page([]));
+    renderPage();
+
+    expect(await screen.findByText('No provider mapping')).toBeTruthy();
+    expect(screen.getByText('Unavailable')).toBeTruthy();
+    expect(screen.queryByText('Available')).toBeNull();
+  });
+
+  it('does not label a mapping from an unsupported provider as available', async () => {
+    fetchVariants.mockResolvedValue(page([{
+      ...variant,
+      provider_code: 'vtung',
+      is_available: true,
+      sync_status: 'succeeded',
+    }]));
+    renderPage();
+
+    expect(await screen.findByText('Unavailable')).toBeTruthy();
+    expect(screen.getByText('No available mapping from a supported provider')).toBeTruthy();
+  });
+
+  it('saves customer price changes as backend revisions and keeps the configured currency', async () => {
+    renderPage();
+    await screen.findByText('MTN 100');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit price' }));
+
+    const dialog = screen.getByRole('dialog', { name: 'Customer selling price · MTN 100' });
+    const amount = within(dialog).getByLabelText('Customer selling price');
+    fireEvent.change(amount, { target: { value: '125.00' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save price revision' }));
+
+    await waitFor(() => expect(revisePrice).toHaveBeenCalledWith(
+      sellingPrice.id,
+      expect.objectContaining({
+        currency: 'NGN',
+        pricing_method: 'fixed_amount',
+        fixed_amount: '125.00',
+        effective_until: null,
+      }),
+    ));
+    expect(await screen.findByText(/Customer selling price saved for MTN 100/)).toBeTruthy();
+  });
+
+  it('creates a price only from the product currency supplied by the catalogue', async () => {
+    fetchPrices.mockResolvedValue(page([]));
+    renderPage();
+    await screen.findByText('MTN 100');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit price' }));
+
+    const dialog = screen.getByRole('dialog', { name: 'Customer selling price · MTN 100' });
+    expect(within(dialog).getByDisplayValue('NGN')).toBeTruthy();
+    fireEvent.change(within(dialog).getByLabelText('Customer selling price'), { target: { value: '125.00' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save price' }));
+
+    await waitFor(() => expect(createPrice).toHaveBeenCalledWith(
+      expect.objectContaining({
+        product_id: product.id,
+        currency: 'NGN',
+        pricing_method: 'fixed_amount',
+        fixed_amount: '125.00',
+      }),
+    ));
+  });
+
+  it('enables and disables products through the Admin product API', async () => {
+    renderPage();
+    await screen.findByText('MTN 100');
+    fireEvent.click(screen.getByRole('button', { name: 'Disable MTN 100' }));
+
+    await waitFor(() => expect(updateProduct).toHaveBeenCalledWith(product.id, { is_active: false }));
+    expect(await screen.findByText('MTN 100 disabled.')).toBeTruthy();
+  });
+
+  it('enables a disabled customer product through the Admin product API', async () => {
+    fetchProducts.mockResolvedValue(page([{ ...product, is_active: false }]));
+    renderPage();
+    await screen.findByText('MTN 100');
+    fireEvent.click(screen.getByRole('button', { name: 'Enable MTN 100' }));
+
+    await waitFor(() => expect(updateProduct).toHaveBeenCalledWith(product.id, { is_active: true }));
+  });
+
+  it('keeps product/provider details available to read-only admins but hides mutations', async () => {
     adminAuth.mockReturnValue(authState('auditor'));
     renderPage();
+    await screen.findByText('MTN 100');
 
-    expect(await screen.findByText('airtime-100 · mtn')).toBeTruthy();
     expect(screen.getByText('Read-only access')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Add product' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Details / edit' })).toBeNull();
-    expect(fetchProducts).toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Edit price' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Disable MTN 100' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }));
+
+    const dialog = screen.getByRole('dialog', { name: 'Product details · MTN 100' });
+    expect(within(dialog).getByText('Provider mappings')).toBeTruthy();
+    expect(within(dialog).getByRole('link', { name: 'provider-cost records' })).toBeTruthy();
+    expect(within(dialog).queryByText('must-not-be-rendered')).toBeNull();
   });
 
-  it('updates family activation through the Admin family API', async () => {
+  it('keeps provider sync secondary and offers only backend-supported capabilities', async () => {
     renderPage();
-    fireEvent.click(screen.getByRole('tab', { name: 'Families' }));
-    await screen.findByText('Mobile airtime');
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    await screen.findByText('MTN 100');
+    fireEvent.click(screen.getByRole('button', { name: 'Provider details and synchronization' }));
 
-    const dialog = screen.getByRole('dialog', { name: 'Edit Airtime' });
-    fireEvent.click(within(dialog).getByLabelText('Family is active'));
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save family' }));
-
-    await waitFor(() => expect(updateFamily).toHaveBeenCalledWith('family-1', expect.objectContaining({
-      name: 'Airtime',
-      is_active: false,
-    })));
-  }, 30000);
-
-  it('updates provider-variant availability without presenting catalogue metadata as verified cost', async () => {
-    vi.mocked(catalogue.fetchVariants).mockResolvedValue(page([variant]));
-    renderPage();
-    fireEvent.click(screen.getByRole('tab', { name: 'Provider variants' }));
-
-    expect(await screen.findByText('MTN Airtime 100')).toBeTruthy();
-    expect(screen.getByText('Provider mappings indicate availability, not verified acquisition costs.')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Mark unavailable' }));
-
-    await waitFor(() => expect(updateVariantAvailability).toHaveBeenCalledWith('variant-1', false));
-  }, 30000);
-
-  it('offers only backend-supported synchronization choices and submits the selected capability', async () => {
-    renderPage();
-    fireEvent.click(screen.getByRole('tab', { name: 'Synchronization' }));
-
+    const capabilitySelect = await screen.findByLabelText('Provider sync capability');
+    expect(within(capabilitySelect).getByRole('option', { name: 'aidapay · airtime' })).toBeTruthy();
+    expect(within(capabilitySelect).queryByRole('option', { name: 'vtung · airtime' })).toBeNull();
     expect(await screen.findByText('Adapter catalogue operations are not implemented.')).toBeTruthy();
-    const capabilitySelect = screen.getByLabelText('Supported provider / family');
-    expect(within(capabilitySelect).queryByRole('option', { name: 'vtung · data' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Run synchronization' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Run provider sync' }));
 
     await waitFor(() => expect(triggerSync).toHaveBeenCalledWith({
       provider_code: 'aidapay',
-      family_code: 'data',
+      family_code: 'airtime',
       network: null,
     }));
-    expect(await screen.findByText('Catalogue synchronization finished with status: succeeded.')).toBeTruthy();
-  }, 30000);
-
-  it('creates a selling price through its dedicated API and keeps it separate from provider cost evidence', async () => {
-    renderPage();
-    fireEvent.click(screen.getByRole('tab', { name: 'Selling prices' }));
-    await screen.findByRole('button', { name: 'Add selling price' });
-    expect(screen.getByText(/Open-ended/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Add selling price' }));
-
-    const dialog = screen.getByRole('dialog', { name: 'Add selling price' });
-    fireEvent.change(within(dialog).getByLabelText('Product'), { target: { value: product.id } });
-    fireEvent.change(within(dialog).getByLabelText('Amount'), { target: { value: '175.00' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Create price' }));
-
-    await waitFor(() => expect(createPrice).toHaveBeenCalledWith(expect.objectContaining({
-      product_id: product.id,
-      currency: 'NGN',
-      pricing_method: 'fixed_amount',
-      fixed_amount: '175.00',
-      effective_until: null,
-    })));
   });
 
-  it('rejects invalid effective ranges before sending a selling-price mutation', async () => {
+  it('shows API errors instead of substituting catalogue or price mocks', async () => {
+    fetchProducts.mockRejectedValue(new Error('Catalogue service unavailable'));
     renderPage();
-    fireEvent.click(screen.getByRole('tab', { name: 'Selling prices' }));
-    await screen.findByRole('button', { name: 'Add selling price' });
-    fireEvent.click(screen.getByRole('button', { name: 'Add selling price' }));
 
-    const dialog = screen.getByRole('dialog', { name: 'Add selling price' });
-    fireEvent.change(within(dialog).getByLabelText('Product'), { target: { value: product.id } });
-    fireEvent.change(within(dialog).getByLabelText('Amount'), { target: { value: '175.00' } });
-    fireEvent.change(within(dialog).getByLabelText('Effective from'), { target: { value: '2026-06-01T00:00' } });
-    fireEvent.change(within(dialog).getByLabelText('Effective until (optional)'), { target: { value: '2026-06-01T00:00' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Create price' }));
-
-    expect(await within(dialog).findByText('Effective until must be later than effective from.')).toBeTruthy();
-    expect(createPrice).not.toHaveBeenCalled();
-  }, 30000);
-
-  it('deactivates an active selling price while retaining its history', async () => {
-    vi.stubGlobal('confirm', vi.fn(() => true));
-    renderPage();
-    fireEvent.click(screen.getByRole('tab', { name: 'Selling prices' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Deactivate' }));
-
-    await waitFor(() => expect(deactivatePrice).toHaveBeenCalledWith('price-1'));
-    expect(await screen.findByText('Selling price deactivated; its historical record is preserved.')).toBeTruthy();
-  }, 30000);
-
-  it('loads the current applicable selling price using the product and currency', async () => {
-    renderPage();
-    await screen.findByText('airtime-100 · mtn');
-    fireEvent.click(screen.getByRole('button', { name: 'Current price' }));
-
-    const dialog = screen.getByRole('dialog', { name: 'Current price · Airtime 100' });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Load current price' }));
-
-    await waitFor(() => expect(fetchCurrentPrice).toHaveBeenCalledWith('product-1', 'NGN'));
-    expect(await within(dialog).findByText('NGN 100.00')).toBeTruthy();
+    expect((await screen.findByRole('alert')).textContent).toContain('Catalogue service unavailable');
+    expect(screen.queryByText('MTN 100')).toBeNull();
+    expect(screen.getByText(/Products could not be loaded/)).toBeTruthy();
   });
 });
