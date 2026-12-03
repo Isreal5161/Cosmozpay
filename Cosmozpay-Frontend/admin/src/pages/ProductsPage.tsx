@@ -31,6 +31,14 @@ const DEFAULT_NETWORKS = [
   { id: '9mobile', label: '9mobile' },
 ] as const;
 
+const PROVIDER_LABELS: Record<string, string> = {
+  aidapay: 'AidaPay',
+  clubconnect: 'ClubKonnect',
+  sogo: 'Sogo',
+  vtugate: 'VTUGate',
+  vtung: 'VTU.ng',
+};
+
 const CATEGORIES = [
   { id: 'airtime', label: 'Airtime', familyKeys: ['airtime'] },
   { id: 'data', label: 'Data', familyKeys: ['data'] },
@@ -77,6 +85,13 @@ function familyMatchesCategory(family: ProductFamily, categoryId: CategoryId): b
   if (!category) return false;
   const familyValues = [normalizeCode(family.code), normalizeCode(family.name)];
   return familyValues.some((value) => category.familyKeys.some((key) => value === key || value.startsWith(key)));
+}
+
+function familyCodeMatchesCategory(familyCode: string, categoryId: CategoryId): boolean {
+  const category = CATEGORIES.find((item) => item.id === categoryId);
+  if (!category) return false;
+  const normalized = normalizeCode(familyCode);
+  return category.familyKeys.some((key) => normalized === key || normalized.startsWith(key));
 }
 
 function normalizeNetwork(value: string | null | undefined): string | null {
@@ -127,6 +142,15 @@ async function loadCategoryData(categoryId: CategoryId): Promise<CatalogueData> 
 
 function canManage(role: string | undefined): boolean {
   return ['admin', 'super_admin'].includes((role ?? '').trim().toLowerCase().replace(/[\s-]/g, '_'));
+}
+
+function providerLabel(providerName: string | null, providerCode?: string | null): string {
+  const identifier = (providerCode ?? providerName ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  return PROVIDER_LABELS[identifier] ?? providerName?.trim() ?? providerCode?.trim() ?? 'Provider identity unavailable';
+}
+
+function syncStatusLabel(status: string): string {
+  return status.replace(/_/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
 function formatDate(value: string | null): string {
@@ -308,9 +332,13 @@ function ProductsPage() {
 
   const syncOptions = useMemo(
     () => data.capabilities.filter((capability) =>
-      capability.supported && categoryFamilyCodes.includes(capability.family_code.toLowerCase()),
+      capability.supported
+      && (
+        categoryFamilyCodes.some((code) => normalizeCode(code) === normalizeCode(capability.family_code))
+        || familyCodeMatchesCategory(capability.family_code, categoryId)
+      ),
     ),
-    [categoryFamilyCodes, data.capabilities],
+    [categoryFamilyCodes, categoryId, data.capabilities],
   );
 
   useEffect(() => {
@@ -515,14 +543,17 @@ function ProductsPage() {
         family_code: selectedSyncCapability.family_code,
         network: categoryId === 'data' ? syncNetwork.trim() || null : null,
       });
-      setSyncMutationError(
-        run.status === 'succeeded'
-          ? null
-          : run.error_summary ?? `Catalogue synchronization finished with status: ${run.status}.`,
-      );
-      setNotice(
-        `Catalogue sync finished with status: ${run.status}. ${run.added_count} added, ${run.updated_count} updated, ${run.deactivated_count} deactivated.`,
-      );
+      if (run.status === 'succeeded') {
+        setSyncMutationError(null);
+        setNotice(
+          `Catalogue sync completed. ${run.added_count} added, ${run.updated_count} updated, ${run.deactivated_count} deactivated.`,
+        );
+      } else {
+        setNotice(null);
+        setSyncMutationError(
+          run.error_summary ?? `Catalogue synchronization ended with status: ${syncStatusLabel(run.status)}.`,
+        );
+      }
       retry();
     } catch (cause: unknown) {
       setSyncMutationError(cause instanceof Error ? cause.message : 'Catalogue synchronization failed.');
@@ -750,20 +781,21 @@ function ProductsPage() {
 
             <div className="products-capabilities">
               {data.capabilities
-                .filter((capability) => categoryFamilyCodes.includes(capability.family_code.toLowerCase()))
+                .filter((capability) => familyCodeMatchesCategory(capability.family_code, categoryId))
                 .map((capability) => (
                   <div className="products-capability" key={`${capability.provider_code}:${capability.family_code}`}>
-                    <strong>{capability.provider_code}</strong>
+                    <strong>{providerLabel(null, capability.provider_code)}</strong>
+                    <small>{capability.provider_code}</small>
                     <span className={`products-status ${capability.supported ? 'is-available' : 'is-unavailable'}`}>
                       {capability.supported ? 'Supported' : 'Unsupported'}
                     </span>
-                    <small>{capability.implementation_status}</small>
-                    <small>Live API verified: {capability.live_api_verified ? 'Yes' : 'No'}</small>
+                    <small>Adapter: {capability.implementation_status}</small>
+                    <small>Live API verification: {capability.live_api_verified ? 'Verified' : 'Not verified'}</small>
                     {capability.reason && <small>{capability.reason}</small>}
                   </div>
                 ))}
               {data.capabilities.filter(
-                (capability) => categoryFamilyCodes.includes(capability.family_code.toLowerCase()),
+                (capability) => familyCodeMatchesCategory(capability.family_code, categoryId),
               ).length === 0 && <p>No provider capability information is available for this category.</p>}
             </div>
 
@@ -781,7 +813,7 @@ function ProductsPage() {
                         key={`${option.provider_code}:${option.family_code}`}
                         value={`${option.provider_code}:${option.family_code}`}
                       >
-                        {option.provider_code} · {option.family_code}
+                        {providerLabel(null, option.provider_code)} · {option.family_code}
                       </option>
                     ))}
                   </select>
@@ -821,8 +853,15 @@ function ProductsPage() {
                     <tbody>
                       {syncRuns.map((run) => (
                         <tr key={run.id}>
-                          <td>{run.provider_name ?? run.provider_code ?? 'Unknown provider'}</td>
-                          <td>{run.status}</td>
+                          <td>
+                            <strong>{providerLabel(run.provider_name, run.provider_code)}</strong>
+                            <small>{run.provider_code ?? 'Provider record not linked'}</small>
+                          </td>
+                          <td>
+                            <span className={`products-status ${run.status === 'succeeded' ? 'is-available' : 'is-unavailable'}`}>
+                              {syncStatusLabel(run.status)}
+                            </span>
+                          </td>
                           <td>{formatDate(run.started_at)}</td>
                           <td>{run.added_count} / {run.updated_count} / {run.deactivated_count}</td>
                           <td>{run.error_summary ?? 'No error reported'}</td>

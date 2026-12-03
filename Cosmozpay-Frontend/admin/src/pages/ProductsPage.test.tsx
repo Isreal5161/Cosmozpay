@@ -155,6 +155,30 @@ const capabilities: catalogue.SyncCapability[] = [
     live_api_verified: false,
     reason: 'Adapter catalogue operations are not implemented.',
   },
+  {
+    provider_code: 'vtugate',
+    family_code: 'airtime',
+    supported: true,
+    implementation_status: 'verified implementation',
+    live_api_verified: false,
+    reason: null,
+  },
+  {
+    provider_code: 'sogo',
+    family_code: 'gift_cards',
+    supported: true,
+    implementation_status: 'verified implementation',
+    live_api_verified: false,
+    reason: null,
+  },
+  {
+    provider_code: 'clubconnect',
+    family_code: 'data',
+    supported: false,
+    implementation_status: 'response contract deferred',
+    live_api_verified: false,
+    reason: 'ClubKonnect catalogue synchronization is deferred.',
+  },
 ];
 
 function page<T>(items: T[], pageNumber = 1): catalogue.AdminPage<T> {
@@ -404,7 +428,7 @@ describe('Admin Products experience', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Provider details and synchronization' }));
 
     const capabilitySelect = await screen.findByLabelText('Provider sync capability');
-    expect(within(capabilitySelect).getByRole('option', { name: 'aidapay · airtime' })).toBeTruthy();
+    expect(within(capabilitySelect).getByRole('option', { name: 'AidaPay · airtime' })).toBeTruthy();
     expect(within(capabilitySelect).queryByRole('option', { name: 'vtung · airtime' })).toBeNull();
     expect(await screen.findByText('Adapter catalogue operations are not implemented.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Run provider sync' }));
@@ -414,6 +438,46 @@ describe('Admin Products experience', () => {
       family_code: 'airtime',
       network: null,
     }));
+  });
+
+  it('displays Sogo gift-card capability and ClubKonnect using their familiar names', async () => {
+    renderPage();
+    fireEvent.click(screen.getByRole('button', { name: 'Products category Gift Cards' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Provider details and synchronization' }));
+
+    expect(await screen.findByText('Sogo')).toBeTruthy();
+    expect(screen.getByText('Adapter: verified implementation')).toBeTruthy();
+    expect(screen.getByText('Live API verification: Not verified')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Products category Data' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Provider details and synchronization' }));
+    expect(await screen.findByText('ClubKonnect')).toBeTruthy();
+  });
+
+  it('shows failed synchronization as an error with the provider identity and reason', async () => {
+    const failedRun = {
+      ...syncRun,
+      provider_id: null,
+      status: 'failed',
+      error_summary: 'configured provider record was not found',
+      added_count: 0,
+    };
+    fetchSyncRuns.mockResolvedValue(page([failedRun]));
+    triggerSync.mockResolvedValue(failedRun);
+    renderPage();
+    fireEvent.click(screen.getByRole('button', { name: 'Provider details and synchronization' }));
+
+    expect(await screen.findByText('AidaPay')).toBeTruthy();
+    expect(screen.getByText('Failed')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Run provider sync' }));
+
+    expect((await screen.findByRole('alert')).textContent).toContain('configured provider record was not found');
+    expect(screen.queryByText(/Catalogue sync completed/)).toBeNull();
+    expect(triggerSync).toHaveBeenCalledWith({
+      provider_code: 'aidapay',
+      family_code: 'airtime',
+      network: null,
+    });
   });
 
   it('shows API errors instead of substituting catalogue or price mocks', async () => {
