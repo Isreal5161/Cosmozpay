@@ -107,6 +107,9 @@ export interface SyncCapability {
   implementation_status: string;
   live_api_verified: boolean;
   reason: string | null;
+  runtime_configuration_ready: boolean;
+  missing_configuration: string[];
+  configuration_notes: string[];
 }
 
 export interface SyncRun {
@@ -126,6 +129,7 @@ export interface SyncRun {
   updated_count: number;
   deactivated_count: number;
   error_summary: string | null;
+  failure_code: string | null;
 }
 
 export interface ProductFamilyCreate {
@@ -199,6 +203,13 @@ function nullableString(value: Record<string, unknown>, key: string, message: st
 
 function boolean(value: Record<string, unknown>, key: string, message: string): boolean {
   if (typeof value[key] !== 'boolean') throw new Error(message);
+  return value[key];
+}
+
+function stringArray(value: Record<string, unknown>, key: string, message: string): string[] {
+  if (!Array.isArray(value[key]) || value[key].some((item) => typeof item !== 'string')) {
+    throw new Error(message);
+  }
   return value[key];
 }
 
@@ -367,6 +378,9 @@ function parseCapability(value: unknown): SyncCapability {
     implementation_status: string(data, 'implementation_status', message),
     live_api_verified: boolean(data, 'live_api_verified', message),
     reason: nullableString(data, 'reason', message),
+    runtime_configuration_ready: boolean(data, 'runtime_configuration_ready', message),
+    missing_configuration: stringArray(data, 'missing_configuration', message),
+    configuration_notes: stringArray(data, 'configuration_notes', message),
   };
 }
 
@@ -390,6 +404,7 @@ function parseSyncRun(value: unknown): SyncRun {
     updated_count: integer(data, 'updated_count', message),
     deactivated_count: integer(data, 'deactivated_count', message),
     error_summary: nullableString(data, 'error_summary', message),
+    failure_code: nullableString(data, 'failure_code', message),
   };
 }
 

@@ -9,6 +9,7 @@ const links = [
   { to: '/payments', label: 'Payments' },
   { to: '/finance', label: 'Finance' },
   { to: '/provider-costs', label: 'Provider Costs' },
+  { to: '/provider-operations', label: 'Provider Operations' },
   { to: '/kyc', label: 'KYC' },
   { to: '/fraud', label: 'Fraud' },
   { to: '/support', label: 'Support' },

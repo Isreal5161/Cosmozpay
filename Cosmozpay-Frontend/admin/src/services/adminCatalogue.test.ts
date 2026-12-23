@@ -108,6 +108,9 @@ describe('Admin catalogue API client', () => {
         implementation_status: 'verified implementation',
         live_api_verified: false,
         reason: null,
+        runtime_configuration_ready: true,
+        missing_configuration: [],
+        configuration_notes: [],
       },
       {
         provider_code: 'vtung',
@@ -116,13 +119,38 @@ describe('Admin catalogue API client', () => {
         implementation_status: 'excluded',
         live_api_verified: false,
         reason: 'Adapter catalogue operations are not implemented.',
+        runtime_configuration_ready: false,
+        missing_configuration: ['VTUNG_API_KEY'],
+        configuration_notes: ['Set the provider key in the runtime environment.'],
       },
     ]);
 
     const result = await fetchSyncCapabilities();
 
     expect(result.map(({ supported }) => supported)).toEqual([true, false]);
+    expect(result[1].runtime_configuration_ready).toBe(false);
+    expect(result[1].missing_configuration).toEqual(['VTUNG_API_KEY']);
     expect(request).toHaveBeenCalledWith('/admin/catalogue/sync/capabilities');
+  });
+
+  it('rejects malformed runtime configuration readiness data', async () => {
+    request.mockResolvedValue([
+      {
+        provider_code: 'aidapay',
+        family_code: 'data',
+        supported: true,
+        implementation_status: 'verified implementation',
+        live_api_verified: false,
+        reason: null,
+        runtime_configuration_ready: 'yes',
+        missing_configuration: [],
+        configuration_notes: [],
+      },
+    ]);
+
+    await expect(fetchSyncCapabilities()).rejects.toThrow(
+      'The server returned invalid synchronization capability data.',
+    );
   });
 
   it('posts synchronization to the synchronous Admin endpoint and parses the completed run', async () => {
@@ -143,6 +171,7 @@ describe('Admin catalogue API client', () => {
       updated_count: 1,
       deactivated_count: 0,
       error_summary: null,
+      failure_code: null,
     });
 
     const run = await triggerSync({
@@ -158,6 +187,7 @@ describe('Admin catalogue API client', () => {
     });
     expect(run.status).toBe('succeeded');
     expect(run.deactivated_count).toBe(0);
+    expect(run.failure_code).toBeNull();
   });
 
   it('changes provider-variant availability using the dedicated PATCH endpoint', async () => {

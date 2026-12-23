@@ -136,6 +136,7 @@ const syncRun: catalogue.SyncRun = {
   updated_count: 0,
   deactivated_count: 0,
   error_summary: null,
+  failure_code: null,
 };
 
 const capabilities: catalogue.SyncCapability[] = [
@@ -146,6 +147,9 @@ const capabilities: catalogue.SyncCapability[] = [
     implementation_status: 'verified implementation',
     live_api_verified: false,
     reason: null,
+    runtime_configuration_ready: true,
+    missing_configuration: [],
+    configuration_notes: [],
   },
   {
     provider_code: 'vtung',
@@ -154,6 +158,9 @@ const capabilities: catalogue.SyncCapability[] = [
     implementation_status: 'excluded',
     live_api_verified: false,
     reason: 'Adapter catalogue operations are not implemented.',
+    runtime_configuration_ready: false,
+    missing_configuration: [],
+    configuration_notes: [],
   },
   {
     provider_code: 'vtugate',
@@ -162,6 +169,9 @@ const capabilities: catalogue.SyncCapability[] = [
     implementation_status: 'verified implementation',
     live_api_verified: false,
     reason: null,
+    runtime_configuration_ready: true,
+    missing_configuration: [],
+    configuration_notes: [],
   },
   {
     provider_code: 'sogo',
@@ -170,6 +180,9 @@ const capabilities: catalogue.SyncCapability[] = [
     implementation_status: 'verified implementation',
     live_api_verified: false,
     reason: null,
+    runtime_configuration_ready: true,
+    missing_configuration: [],
+    configuration_notes: [],
   },
   {
     provider_code: 'clubconnect',
@@ -178,6 +191,9 @@ const capabilities: catalogue.SyncCapability[] = [
     implementation_status: 'response contract deferred',
     live_api_verified: false,
     reason: 'ClubKonnect catalogue synchronization is deferred.',
+    runtime_configuration_ready: false,
+    missing_configuration: [],
+    configuration_notes: [],
   },
 ];
 
@@ -438,6 +454,22 @@ describe('Admin Products experience', () => {
       family_code: 'airtime',
       network: null,
     }));
+  });
+
+  it('blocks provider synchronization and explains missing runtime configuration', async () => {
+    fetchSyncCapabilities.mockResolvedValue([
+      {
+        ...capabilities[0],
+        runtime_configuration_ready: false,
+        missing_configuration: ['AIDAPAY_API_KEY', 'AIDAPAY_BASE_URL'],
+      },
+    ]);
+    renderPage();
+    fireEvent.click(screen.getByRole('button', { name: 'Provider details and synchronization' }));
+
+    expect(await screen.findByText(/Sync is blocked before any provider request/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Run provider sync' }).hasAttribute('disabled')).toBe(true);
+    expect(triggerSync).not.toHaveBeenCalled();
   });
 
   it('displays Sogo gift-card capability and ClubKonnect using their familiar names', async () => {

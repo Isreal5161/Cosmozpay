@@ -532,7 +532,12 @@ function ProductsPage() {
 
   const runSync = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!canMutate || !selectedSyncCapability || syncSaving) return;
+    if (
+      !canMutate
+      || !selectedSyncCapability
+      || !selectedSyncCapability.runtime_configuration_ready
+      || syncSaving
+    ) return;
     setError(null);
     setNotice(null);
     setSyncMutationError(null);
@@ -546,7 +551,7 @@ function ProductsPage() {
       if (run.status === 'succeeded') {
         setSyncMutationError(null);
         setNotice(
-          `Catalogue sync completed. ${run.added_count} added, ${run.updated_count} updated, ${run.deactivated_count} deactivated.`,
+          `Catalogue discovery completed. ${run.added_count} discoveries added, ${run.updated_count} updated, ${run.deactivated_count} deactivated.`,
         );
       } else {
         setNotice(null);
@@ -771,9 +776,8 @@ function ProductsPage() {
               <div>
                 <h3>Provider details</h3>
                 <p>
-                  Products above are real customer catalogue records. Provider-discovered products that
-                  are not linked to a customer product are not exposed by the current Admin API; sync
-                  history provides summary counts only.
+                  Sync captures provider discoveries for Admin review. They do not become customer products
+                  or purchasable mappings until an administrator explicitly maps them in Provider Operations.
                 </p>
               </div>
               <Link to="/provider-costs">View provider-cost evidence</Link>
@@ -791,6 +795,12 @@ function ProductsPage() {
                     </span>
                     <small>Adapter: {capability.implementation_status}</small>
                     <small>Live API verification: {capability.live_api_verified ? 'Verified' : 'Not verified'}</small>
+                    <small>
+                      Runtime configuration: {capability.runtime_configuration_ready ? 'Ready' : 'Missing requirements'}
+                    </small>
+                    {capability.missing_configuration.length > 0 && (
+                      <small>Required: {capability.missing_configuration.join(', ')}</small>
+                    )}
                     {capability.reason && <small>{capability.reason}</small>}
                   </div>
                 ))}
@@ -829,7 +839,16 @@ function ProductsPage() {
                     </select>
                   </label>
                 )}
-                <button type="submit" className="products-button products-primary" disabled={syncSaving}>
+                {selectedSyncCapability && !selectedSyncCapability.runtime_configuration_ready && (
+                  <p className="products-error-inline" role="status">
+                    Sync is blocked before any provider request. Configure {selectedSyncCapability.missing_configuration.join(', ') || 'the required runtime settings'} through the approved runtime secret configuration, then refresh.
+                  </p>
+                )}
+                <button
+                  type="submit"
+                  className="products-button products-primary"
+                  disabled={syncSaving || !selectedSyncCapability?.runtime_configuration_ready}
+                >
                   {syncSaving ? 'Synchronizing…' : 'Run provider sync'}
                 </button>
               </form>
@@ -864,7 +883,10 @@ function ProductsPage() {
                           </td>
                           <td>{formatDate(run.started_at)}</td>
                           <td>{run.added_count} / {run.updated_count} / {run.deactivated_count}</td>
-                          <td>{run.error_summary ?? 'No error reported'}</td>
+                          <td>
+                            {run.error_summary ?? 'No error reported'}
+                            {run.failure_code && <small>Failure type: {run.failure_code.replace(/_/g, ' ')}</small>}
+                          </td>
                         </tr>
                       ))}
                     </tbody>
