@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useAdminAuth } from '../auth/AdminAuthContext';
+import AdminFeedback, { presentAdminError, type AdminErrorPresentation } from '../components/AdminFeedback';
+import AdminPageHeader from '../components/AdminPageHeader';
 import {
   createProviderCostConfiguration,
   deactivateProviderCostConfiguration,
@@ -78,7 +80,7 @@ function ProviderCostsPage() {
   const [loading, setLoading] = useState(true);
   const [evidenceLoading, setEvidenceLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<AdminErrorPresentation | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
 
@@ -106,7 +108,7 @@ function ProviderCostsPage() {
       setProviders(providerRows);
       setConfigurations(configRows);
     }).catch((cause: unknown) => {
-      if (active) setError(cause instanceof Error ? cause.message : 'Unable to load provider cost records.');
+      if (active) setError(presentAdminError(cause, 'Provider cost records could not be loaded. Refresh and try again.'));
     }).finally(() => {
       if (active) setLoading(false);
     });
@@ -130,7 +132,7 @@ function ProviderCostsPage() {
       setSnapshots(snapshotRows);
       setAwaiting(awaitingRows);
     }).catch((cause: unknown) => {
-      if (active) setError(cause instanceof Error ? cause.message : 'Unable to filter provider cost records.');
+      if (active) setError(presentAdminError(cause, 'Transaction cost evidence could not be loaded. Refresh and try again.'));
     }).finally(() => {
       if (active) setEvidenceLoading(false);
     });
@@ -151,11 +153,11 @@ function ProviderCostsPage() {
     setError(null);
     setMessage(null);
     if (!form.provider_id || !form.service_type || !form.currency.trim() || !form.cost_value.trim() || !form.evidence_note.trim()) {
-      setError('Complete the provider, service, currency, cost and administrative note fields.');
+      setError({ message: 'Complete the provider, service, currency, cost and administrative note fields.' });
       return;
     }
     if (!Number.isFinite(Number(form.cost_value)) || Number(form.cost_value) <= 0) {
-      setError('Cost must be a positive decimal value.');
+      setError({ message: 'Cost must be a positive decimal value.' });
       return;
     }
     const payload: ProviderCostConfigurationInput = {
@@ -181,7 +183,7 @@ function ProviderCostsPage() {
       setForm(emptyForm());
       setReload((current) => current + 1);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Unable to save the provider cost configuration.');
+      setError(presentAdminError(cause, 'The admin-configured cost rule could not be saved. Review the values and try again.'));
     } finally {
       setSaving(false);
     }
@@ -212,7 +214,7 @@ function ProviderCostsPage() {
       setMessage('Configuration deactivated. Existing transaction snapshots were not changed.');
       setReload((current) => current + 1);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Unable to deactivate this configuration.');
+      setError(presentAdminError(cause, 'The cost rule could not be deactivated. Refresh and try again.'));
     }
   };
 
@@ -228,26 +230,26 @@ function ProviderCostsPage() {
       setHistory(versions);
       setConfigTransactions(transactions);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Unable to load configuration history.');
+      setError(presentAdminError(cause, 'Configuration history could not be loaded. Refresh and try again.'));
     }
   };
 
   return (
     <div className="provider-cost-page">
-      <header className="transactions-heading">
-        <div>
-          <h1 className="page-heading">Provider Acquisition Costs</h1>
-          <p className="transactions-subtitle">
-            Admin-entered cost rules are estimates for operations, not evidence of provider debits or verified platform revenue.
-          </p>
-        </div>
-        <button className="wallet-button" type="button" onClick={() => setReload((current) => current + 1)} disabled={loading || evidenceLoading}>
-          Refresh
-        </button>
-      </header>
+      <AdminPageHeader
+        eyebrow="Pricing"
+        title="Provider Acquisition Costs"
+        description="Separate admin-entered estimates from verified cost evidence and transaction snapshots."
+        actions={<button type="button" onClick={() => setReload((current) => current + 1)} disabled={loading || evidenceLoading}>Refresh</button>}
+      />
 
-      {error && <div className="wallet-error" role="alert">{error}</div>}
-      {message && <div className="provider-cost-success" role="status">{message}</div>}
+      {error && <AdminFeedback
+        kind="error"
+        title="Provider cost operation needs attention"
+        message={error.message}
+        diagnostic={canEdit ? error.diagnostic : undefined}
+      />}
+      {message && <AdminFeedback kind="success" message={message} />}
 
       <section className="panel provider-cost-panel">
         <div className="finance-section-heading">
@@ -339,7 +341,7 @@ function ProviderCostsPage() {
                 <tr key={row.id}>
                   <td>{row.provider_name}<small>{humanize(row.service_type)} · {row.currency}</small></td>
                   <td>{row.network_identifier || 'Any network'}<small>{row.product_identifier || 'Any product'}</small></td>
-                  <td>{row.cost_method === 'fixed_amount' ? `${row.cost_value} ${row.currency}` : `${row.cost_value}% of selling amount`}<small>ADMIN_CONFIGURED</small></td>
+                  <td>{row.cost_method === 'fixed_amount' ? `${row.cost_value} ${row.currency}` : `${row.cost_value}% of selling amount`}<small>Admin-configured estimate · not verified</small></td>
                   <td>{formatDate(row.effective_from)}<small>{row.effective_until ? `Until ${formatDate(row.effective_until)}` : 'No end date'}</small></td>
                   <td>{row.is_active ? 'Active' : 'Inactive'}</td>
                   <td className="provider-cost-row-actions">
@@ -437,12 +439,22 @@ function PageControls({
 
 function SnapshotTable({ rows }: { rows: ProviderCostSnapshot[] }) {
   if (!rows.length) return <div className="transactions-empty"><strong>No transaction cost snapshots</strong><span>New eligible successful purchases will be recorded after fulfilment.</span></div>;
-  return <div className="transactions-table-wrap"><table className="table transactions-table"><thead><tr><th>Reference</th><th>Provider / service</th><th>Selling</th><th>Acquisition cost</th><th>Margin</th><th>Evidence</th></tr></thead><tbody>{rows.map((row) => <tr key={row.transaction_id}><td>{row.reference}<small>{formatDate(row.created_at)}</small></td><td>{row.provider_identifier || 'Unattributed'}<small>{humanize(row.service_type)}</small></td><td>{formatMoney(row.selling_amount, row.currency)}</td><td>{row.cost_amount ? formatMoney(row.cost_amount, row.currency) : 'Unavailable'}</td><td>{row.gross_margin ? formatMoney(row.gross_margin, row.currency) : 'Unavailable'}</td><td>{row.source_class}<small>{row.reason || (row.configuration_id ? `Config ${row.configuration_id}` : '')}</small></td></tr>)}</tbody></table></div>;
+  return <div className="transactions-table-wrap"><table className="table transactions-table"><thead><tr><th>Reference</th><th>Provider / service</th><th>Selling</th><th>Acquisition cost</th><th>Margin</th><th>Evidence</th></tr></thead><tbody>{rows.map((row) => <tr key={row.transaction_id}><td>{row.reference}<small>{formatDate(row.created_at)}</small></td><td>{row.provider_identifier || 'Unattributed'}<small>{humanize(row.service_type)}</small></td><td>{formatMoney(row.selling_amount, row.currency)}</td><td>{row.cost_amount ? formatMoney(row.cost_amount, row.currency) : 'Unavailable'}</td><td>{row.gross_margin ? formatMoney(row.gross_margin, row.currency) : 'Unavailable'}</td><td>{evidenceLabel(row.source_class)}<small>{row.reason || (row.configuration_id ? `Config ${row.configuration_id}` : '')}</small></td></tr>)}</tbody></table></div>;
 }
 
 function AwaitingTable({ rows }: { rows: ProviderCostAwaitingTransaction[] }) {
   if (!rows.length) return <div className="transactions-empty"><strong>No transactions awaiting cost verification</strong><span>Unavailable cost values are never treated as zero.</span></div>;
-  return <div className="transactions-table-wrap"><table className="table transactions-table"><thead><tr><th>Reference</th><th>Provider / service</th><th>Selling</th><th>Status</th><th>Cost evidence status</th></tr></thead><tbody>{rows.map((row) => <tr key={row.transaction_id}><td>{row.reference}<small>{formatDate(row.created_at)}</small></td><td>{row.provider_identifier || 'Unattributed'}<small>{humanize(row.service_type)}</small></td><td>{formatMoney(row.selling_amount, row.currency)}</td><td>{humanize(row.status)}</td><td>{row.source_class}<small>{row.reason}</small></td></tr>)}</tbody></table></div>;
+  return <div className="transactions-table-wrap"><table className="table transactions-table"><thead><tr><th>Reference</th><th>Provider / service</th><th>Selling</th><th>Status</th><th>Cost evidence status</th></tr></thead><tbody>{rows.map((row) => <tr key={row.transaction_id}><td>{row.reference}<small>{formatDate(row.created_at)}</small></td><td>{row.provider_identifier || 'Unattributed'}<small>{humanize(row.service_type)}</small></td><td>{formatMoney(row.selling_amount, row.currency)}</td><td>{humanize(row.status)}</td><td>{evidenceLabel(row.source_class)}<small>{row.reason}</small></td></tr>)}</tbody></table></div>;
+}
+
+function evidenceLabel(value: string): string {
+  const labels: Record<string, string> = {
+    VERIFIED_ACTUAL: 'Verified actual',
+    VERIFIED_CONTRACTUAL: 'Verified contractual',
+    ADMIN_CONFIGURED: 'Admin-configured estimate · not verified',
+    UNAVAILABLE: 'Unavailable',
+  };
+  return labels[value] ?? humanize(value);
 }
 
 function getProviderCategory(service: string): string {
@@ -452,7 +464,7 @@ function getProviderCategory(service: string): string {
 }
 
 function humanize(value: string): string {
-  return value.replace(/_/g, ' ').replace(/\b\w/g, (letter: string) => letter.toUpperCase());
+  return value.toLowerCase().replace(/_/g, ' ').replace(/\b\w/g, (letter: string) => letter.toUpperCase());
 }
 
 function formatDate(value: string | null): string {

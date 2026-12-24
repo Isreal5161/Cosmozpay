@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
+import AdminFeedback, { presentAdminError } from '../components/AdminFeedback';
+import AdminLoadingState from '../components/AdminLoadingState';
+import AdminPageHeader from '../components/AdminPageHeader';
 import {
   fetchAdminDashboard,
   parseDashboardData,
@@ -8,11 +11,58 @@ import {
   type DashboardDataView,
 } from '../services/adminDashboard';
 
+const METRICS: Array<{ label: string; key: DashboardMetricName }> = [
+  { label: 'Total users', key: 'total_users' },
+  { label: 'Active users today', key: 'active_users_today' },
+  { label: 'New registrations today', key: 'new_registrations_today' },
+  { label: 'Total transactions', key: 'total_transactions' },
+  { label: 'Pending transactions', key: 'pending_transactions' },
+  { label: 'Failed transactions', key: 'failed_transactions' },
+];
+
+function formatCount(value: number | undefined): string {
+  return value === undefined ? 'Unavailable' : value.toLocaleString();
+}
+
+function formatAmount(currency: string, amount: string): string {
+  return `${currency} ${amount}`;
+}
+
+function formatTrend(data: DashboardDataView | null, metric: DashboardMetricName) {
+  const comparison = data?.metrics?.period_comparison?.[metric];
+  if (
+    !comparison
+    || comparison.change === null
+    || comparison.current_period === null
+    || comparison.previous_period === null
+  ) {
+    const reason = comparison?.unavailable_reason?.trim();
+    return {
+      label: reason ? presentAdminError(reason, 'No comparable period is available.').message : 'No comparable period is available.',
+      tone: 'unavailable',
+    };
+  }
+
+  const change = comparison.change;
+  const direction = change > 0 ? '↑' : change < 0 ? '↓' : '→';
+  const amount = change > 0 ? `+${change.toLocaleString()}` : change.toLocaleString();
+  return {
+    label: `Trend ${direction} ${amount}`,
+    tone: change > 0 ? 'up' : change < 0 ? 'down' : 'flat',
+  };
+}
+
+function renderVolume(volumes: Array<{ currency: string; amount: string }>): string {
+  return volumes.length
+    ? volumes.map((volume) => formatAmount(volume.currency, volume.amount)).join(', ')
+    : 'No transaction volume recorded';
+}
+
 function DashboardPage() {
   const [data, setData] = useState<DashboardDataView | null>(null);
   const [issues, setIssues] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ message: string; diagnostic?: string } | null>(null);
 
   const loadDashboard = useCallback(async () => {
     setLoading(true);
@@ -24,7 +74,7 @@ function DashboardPage() {
       setData(parsed.data);
       setIssues(parsed.issues);
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'Unable to load dashboard data.');
+      setError(presentAdminError(requestError, 'Dashboard data could not be loaded. Refresh and try again.'));
     } finally {
       setLoading(false);
     }
@@ -34,54 +84,15 @@ function DashboardPage() {
     void loadDashboard();
   }, [loadDashboard]);
 
-  const formatCount = (value: number | undefined) =>
-    value === undefined ? 'Unavailable' : value.toLocaleString();
-  const formatAmount = (currency: string, amount: string) => `${currency} ${amount}`;
-  const unavailableReason = (reason: string | undefined) =>
-    reason ?? 'An unavailability reason was not provided.';
-
-  const renderTrend = (metric: DashboardMetricName) => {
-    const comparison = data?.metrics?.period_comparison?.[metric];
-    if (
-      !comparison ||
-      comparison.change === null ||
-      comparison.current_period === null ||
-      comparison.previous_period === null
-    ) {
-      const reason = comparison?.unavailable_reason?.trim();
-      return (
-        <span style={{ color: '#6b7280' }}>
-          Trend: — (Unavailable{reason ? `: ${reason}` : ' (no comparable period)'})
-        </span>
-      );
-    }
-
-    const change = comparison.change;
-    const direction = change > 0 ? '↑' : change < 0 ? '↓' : '→';
-    const amount = change > 0 ? `+${change.toLocaleString()}` : change.toLocaleString();
-    const color = change > 0 ? '#10b981' : change < 0 ? '#ef4444' : '#6b7280';
-    return <span style={{ color }}>Trend: {direction} {amount}</span>;
-  };
-
-  const renderVolume = (volumes: Array<{ currency: string; amount: string }>) =>
-    volumes.length
-      ? volumes.map((volume) => formatAmount(volume.currency, volume.amount)).join(', ')
-      : 'No transaction volume recorded';
-
   const renderAnalytics = (period: AnalyticsPeriod, title: string) => {
     const rows = data?.analytics?.[period];
     return (
-      <section className="panel" key={period}>
+      <section className="panel dashboard-panel" key={period}>
         <h2 className="section-title">{title}</h2>
-        <div style={{ overflowX: 'auto' }}>
+        <div className="admin-table-scroll">
           <table className="table">
             <thead>
-              <tr>
-                <th>Period</th>
-                <th>Registrations</th>
-                <th>Transactions</th>
-                <th>Volume by currency</th>
-              </tr>
+              <tr><th>Period</th><th>Registrations</th><th>Transactions</th><th>Volume by currency</th></tr>
             </thead>
             <tbody>
               {rows?.length ? rows.map((row: AnalyticsBucket) => (
@@ -93,7 +104,7 @@ function DashboardPage() {
                 </tr>
               )) : (
                 <tr>
-                  <td colSpan={4} style={{ color: '#6b7280' }}>
+                  <td colSpan={4} className="admin-table-empty">
                     {rows ? 'No analytics available for this period.' : 'Analytics data unavailable.'}
                   </td>
                 </tr>
@@ -105,162 +116,129 @@ function DashboardPage() {
     );
   };
 
-  const metricCards = [
-    ['Total Users', 'total_users', data?.metrics?.total_users],
-    ['Active Users Today', 'active_users_today', data?.metrics?.active_users_today],
-    ['New Registrations Today', 'new_registrations_today', data?.metrics?.new_registrations_today],
-    ['Total Transactions', 'total_transactions', data?.metrics?.total_transactions],
-    ['Pending Transactions', 'pending_transactions', data?.metrics?.pending_transactions],
-    ['Failed Transactions', 'failed_transactions', data?.metrics?.failed_transactions],
-  ] as const;
-
   return (
-    <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 16, marginBottom: 20 }}>
-        <h1 className="page-heading" style={{ margin: 0 }}>Dashboard Overview</h1>
-        <button
-          type="button"
-          onClick={() => void loadDashboard()}
-          disabled={loading}
-          style={{
-            border: '1px solid #d1d5db',
-            borderRadius: 8,
-            padding: '9px 14px',
-            background: loading ? '#f3f4f6' : '#ffffff',
-            color: '#374151',
-            font: 'inherit',
-            cursor: loading ? 'wait' : 'pointer',
-          }}
-        >
-          {loading ? 'Loading…' : 'Retry'}
-        </button>
-      </div>
+    <main className="admin-page dashboard-page">
+      <AdminPageHeader
+        title="Dashboard"
+        description="Operational overview from the connected Admin reporting API."
+        actions={(
+          <button type="button" onClick={() => void loadDashboard()} disabled={loading}>
+            {loading ? 'Refreshing…' : 'Refresh'}
+          </button>
+        )}
+      />
 
       {error && (
-        <div role="alert" className="panel" style={{ color: '#b91c1c' }}>
-          <strong>Dashboard could not be loaded.</strong>
-          <p style={{ margin: '8px 0 0' }}>{error}</p>
-        </div>
+        <AdminFeedback
+          kind="error"
+          title="Dashboard data could not be loaded"
+          message={error.message}
+          diagnostic={error.diagnostic}
+          onRetry={() => void loadDashboard()}
+        />
       )}
-      {!error && loading && <p role="status" aria-live="polite">Loading dashboard data…</p>}
-      {!error && !loading && issues.length > 0 && (
-        <div role="status" className="panel" style={{ color: '#92400e' }}>
-          Dashboard data is partial. Some values are unavailable because the response is incomplete or invalid.
-        </div>
+      {loading && <AdminLoadingState label="Loading dashboard data…" />}
+      {!loading && !error && issues.length > 0 && (
+        <AdminFeedback
+          kind="info"
+          title="Some dashboard data is incomplete"
+          message="Values that could not be verified are shown as unavailable."
+          diagnostic={issues.join(' ')}
+        />
       )}
 
-      <section className="panel panel-grid">
-        {metricCards.map(([label, metric, value]) => (
-          <div key={label} className="panel-card">
-            <p className="panel-title">{label}</p>
-            <p className="panel-value">{loading ? 'Loading…' : formatCount(value)}</p>
-            <p style={{ margin: '4px 0', fontSize: 12 }}>
-              {loading ? <span style={{ color: '#6b7280' }}>Trend: — (Unavailable)</span> : renderTrend(metric)}
-            </p>
-          </div>
-        ))}
-      </section>
+      {!loading && !error && data && (
+        <>
+          <section className="dashboard-metrics" aria-label="Key metrics">
+            {METRICS.map(({ label, key }) => {
+              const trend = formatTrend(data, key);
+              return (
+                <article className="panel-card dashboard-metric" key={key}>
+                  <p className="panel-title">{label}</p>
+                  <p className="panel-value">{formatCount(data.metrics?.[key])}</p>
+                  <span className={`dashboard-trend is-${trend.tone}`}>{trend.label}</span>
+                </article>
+              );
+            })}
+          </section>
 
-      <section className="panel">
-        <h2 className="section-title">Wallet Balances</h2>
-        <div style={{ overflowX: 'auto' }}>
-          <table className="table">
-            <thead>
-              <tr><th>Currency</th><th>Ledger Balance</th><th>Available Balance</th><th>Locked Balance</th></tr>
-            </thead>
-            <tbody>
-              {data?.wallet_balances?.length ? data.wallet_balances.map((wallet, index) => (
-                <tr key={`${wallet.currency}-${index}`}>
-                  <td>{wallet.currency}</td>
-                  <td>{formatAmount(wallet.currency, wallet.ledger_balance)}</td>
-                  <td>{formatAmount(wallet.currency, wallet.available_balance)}</td>
-                  <td>{formatAmount(wallet.currency, wallet.locked_balance)}</td>
-                </tr>
-              )) : (
-                <tr><td colSpan={4} style={{ color: '#6b7280' }}>
-                  {data?.wallet_balances ? 'No wallet balances available.' : 'Wallet balances unavailable.'}
-                </td></tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </section>
+          <section className="panel dashboard-panel">
+            <h2 className="section-title">Wallet balances</h2>
+            <div className="admin-table-scroll">
+              <table className="table">
+                <thead><tr><th>Currency</th><th>Ledger balance</th><th>Available balance</th><th>Locked balance</th></tr></thead>
+                <tbody>
+                  {data.wallet_balances?.length ? data.wallet_balances.map((wallet, index) => (
+                    <tr key={`${wallet.currency}-${index}`}>
+                      <td>{wallet.currency}</td>
+                      <td>{formatAmount(wallet.currency, wallet.ledger_balance)}</td>
+                      <td>{formatAmount(wallet.currency, wallet.available_balance)}</td>
+                      <td>{formatAmount(wallet.currency, wallet.locked_balance)}</td>
+                    </tr>
+                  )) : <tr><td colSpan={4} className="admin-table-empty">No wallet balances are available.</td></tr>}
+                </tbody>
+              </table>
+            </div>
+          </section>
 
-      <section className="panel">
-        <h2 className="section-title">Transaction Volume by Currency</h2>
-        <div style={{ overflowX: 'auto' }}>
-          <table className="table">
-            <thead><tr><th>Currency</th><th>Transaction Volume</th></tr></thead>
-            <tbody>
-              {data?.transaction_volume?.length ? data.transaction_volume.map((volume, index) => (
-                <tr key={`${volume.currency}-${index}`}>
-                  <td>{volume.currency}</td>
-                  <td>{formatAmount(volume.currency, volume.amount)}</td>
-                </tr>
-              )) : (
-                <tr><td colSpan={2} style={{ color: '#6b7280' }}>
-                  {data?.transaction_volume ? 'No transaction volume available.' : 'Transaction volume unavailable.'}
-                </td></tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </section>
+          <section className="panel dashboard-panel">
+            <h2 className="section-title">Transaction volume by currency</h2>
+            <div className="admin-table-scroll">
+              <table className="table">
+                <thead><tr><th>Currency</th><th>Transaction volume</th></tr></thead>
+                <tbody>
+                  {data.transaction_volume?.length ? data.transaction_volume.map((volume, index) => (
+                    <tr key={`${volume.currency}-${index}`}>
+                      <td>{volume.currency}</td>
+                      <td>{formatAmount(volume.currency, volume.amount)}</td>
+                    </tr>
+                  )) : <tr><td colSpan={2} className="admin-table-empty">No transaction volume is available.</td></tr>}
+                </tbody>
+              </table>
+            </div>
+          </section>
 
-      <section className="panel">
-        <h2 className="section-title">Financial Metrics</h2>
-        <div className="panel-grid">
-          <div className="panel-card">
-            <p className="panel-title">Revenue</p>
-            <p className="panel-value">
-              {data?.financial_metrics?.revenue === null ? 'Unavailable' : '—'}
-            </p>
-            <p style={{ marginTop: 8, color: '#6b7280' }}>
-              {unavailableReason(data?.financial_metrics?.revenue_unavailable_reason)}
-            </p>
-          </div>
-          <div className="panel-card">
-            <p className="panel-title">Profit</p>
-            <p className="panel-value">
-              {data?.financial_metrics?.profit === null ? 'Unavailable' : '—'}
-            </p>
-            <p style={{ marginTop: 8, color: '#6b7280' }}>
-              {unavailableReason(data?.financial_metrics?.profit_unavailable_reason)}
-            </p>
-          </div>
-        </div>
-      </section>
+          <section className="panel dashboard-panel">
+            <h2 className="section-title">Financial metrics</h2>
+            <div className="dashboard-financial-grid">
+              {(['revenue', 'profit'] as const).map((metric) => (
+                <article className="panel-card dashboard-financial-card" key={metric}>
+                  <p className="panel-title">{metric === 'revenue' ? 'Revenue' : 'Profit'}</p>
+                  <p className="panel-value">Unavailable</p>
+                  <p>
+                    {data.financial_metrics?.[`${metric}_unavailable_reason`] ?? 'No verified value was supplied by the reporting API.'}
+                  </p>
+                </article>
+              ))}
+            </div>
+          </section>
 
-      <section className="panel">
-        <h2 className="section-title">Category and Provider Transaction Volume</h2>
-        <div style={{ overflowX: 'auto' }}>
-          <table className="table">
-            <thead>
-              <tr><th>Category</th><th>Provider</th><th>Currency</th><th>Transactions</th><th>Volume</th></tr>
-            </thead>
-            <tbody>
-              {data?.category_breakdown?.length ? data.category_breakdown.map((item, index) => (
-                <tr key={`${item.category}-${item.provider ?? 'all'}-${item.currency}-${index}`}>
-                  <td>{item.category}</td>
-                  <td>{item.provider ?? '—'}</td>
-                  <td>{item.currency}</td>
-                  <td>{formatCount(item.transaction_count)}</td>
-                  <td>{formatAmount(item.currency, item.transaction_volume)}</td>
-                </tr>
-              )) : (
-                <tr><td colSpan={5} style={{ color: '#6b7280' }}>
-                  {data?.category_breakdown ? 'No category volume available.' : 'Category volume unavailable.'}
-                </td></tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </section>
+          <section className="panel dashboard-panel">
+            <h2 className="section-title">Category and provider transaction volume</h2>
+            <div className="admin-table-scroll">
+              <table className="table">
+                <thead><tr><th>Category</th><th>Provider</th><th>Currency</th><th>Transactions</th><th>Volume</th></tr></thead>
+                <tbody>
+                  {data.category_breakdown?.length ? data.category_breakdown.map((item, index) => (
+                    <tr key={`${item.category}-${item.provider ?? 'all'}-${item.currency}-${index}`}>
+                      <td>{item.category}</td>
+                      <td>{item.provider ?? '—'}</td>
+                      <td>{item.currency}</td>
+                      <td>{formatCount(item.transaction_count)}</td>
+                      <td>{formatAmount(item.currency, item.transaction_volume)}</td>
+                    </tr>
+                  )) : <tr><td colSpan={5} className="admin-table-empty">No category volume is available.</td></tr>}
+                </tbody>
+              </table>
+            </div>
+          </section>
 
-      {renderAnalytics('daily', 'Daily Analytics')}
-      {renderAnalytics('weekly', 'Weekly Analytics')}
-      {renderAnalytics('monthly', 'Monthly Analytics')}
-    </div>
+          {renderAnalytics('daily', 'Daily analytics')}
+          {renderAnalytics('weekly', 'Weekly analytics')}
+          {renderAnalytics('monthly', 'Monthly analytics')}
+        </>
+      )}
+    </main>
   );
 }
 

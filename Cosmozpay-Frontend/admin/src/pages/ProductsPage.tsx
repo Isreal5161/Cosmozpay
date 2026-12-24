@@ -2,7 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { useAdminAuth } from '../auth/AdminAuthContext';
+import AdminFeedback, { presentAdminError, type AdminErrorPresentation } from '../components/AdminFeedback';
 import Modal from '../components/Modal';
+import AdminPageHeader from '../components/AdminPageHeader';
 import {
   createPrice,
   fetchFamilies,
@@ -150,7 +152,7 @@ function providerLabel(providerName: string | null, providerCode?: string | null
 }
 
 function syncStatusLabel(status: string): string {
-  return status.replace(/_/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
+  return status.toLowerCase().replace(/_/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
 function formatDate(value: string | null): string {
@@ -279,9 +281,10 @@ function ProductsPage() {
   const [data, setData] = useState<CatalogueData>(EMPTY_CATALOGUE);
   const [loading, setLoading] = useState(true);
   const [reload, setReload] = useState(0);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<AdminErrorPresentation | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busyProduct, setBusyProduct] = useState<string | null>(null);
+  const [pendingDisableProduct, setPendingDisableProduct] = useState<CustomerProduct | null>(null);
   const [detailsProduct, setDetailsProduct] = useState<CustomerProduct | null>(null);
   const [priceProduct, setPriceProduct] = useState<CustomerProduct | null>(null);
   const [priceDraft, setPriceDraft] = useState<PriceDraft>({
@@ -296,8 +299,8 @@ function ProductsPage() {
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [syncRuns, setSyncRuns] = useState<SyncRun[]>([]);
   const [syncLoading, setSyncLoading] = useState(false);
-  const [syncError, setSyncError] = useState<string | null>(null);
-  const [syncMutationError, setSyncMutationError] = useState<string | null>(null);
+  const [syncError, setSyncError] = useState<AdminErrorPresentation | null>(null);
+  const [syncMutationError, setSyncMutationError] = useState<AdminErrorPresentation | null>(null);
   const [syncSelection, setSyncSelection] = useState('');
   const [syncNetwork, setSyncNetwork] = useState('');
   const [syncSaving, setSyncSaving] = useState(false);
@@ -316,7 +319,7 @@ function ProductsPage() {
     }).catch((cause: unknown) => {
       if (active) {
         setData(EMPTY_CATALOGUE);
-        setError(cause instanceof Error ? cause.message : 'Unable to load products from the Admin API.');
+        setError(presentAdminError(cause, 'Products could not be loaded. Refresh and try again.'));
       }
     }).finally(() => {
       if (active) setLoading(false);
@@ -378,7 +381,7 @@ function ProductsPage() {
     }).catch((cause: unknown) => {
       if (active) {
         setSyncRuns([]);
-        setSyncError(cause instanceof Error ? cause.message : 'Unable to load synchronization history.');
+        setSyncError(presentAdminError(cause, 'Synchronization history could not be loaded. Refresh and try again.'));
       }
     }).finally(() => {
       if (active) setSyncLoading(false);
@@ -508,7 +511,7 @@ function ProductsPage() {
       setNotice(`Customer selling price saved for ${priceProduct.name}. Previous price history is retained.`);
       retry();
     } catch (cause: unknown) {
-      setPriceError(cause instanceof Error ? cause.message : 'Unable to save the customer selling price.');
+      setPriceError(presentAdminError(cause, 'Customer selling price could not be saved. Review the values and try again.').message);
     } finally {
       setPriceSaving(false);
     }
@@ -524,7 +527,7 @@ function ProductsPage() {
       setNotice(`${product.name} ${product.is_active ? 'disabled' : 'enabled'}.`);
       retry();
     } catch (cause: unknown) {
-      setError(cause instanceof Error ? cause.message : 'Unable to update product status.');
+      setError(presentAdminError(cause, 'Product availability could not be changed. Refresh and try again.'));
     } finally {
       setBusyProduct(null);
     }
@@ -555,13 +558,14 @@ function ProductsPage() {
         );
       } else {
         setNotice(null);
-        setSyncMutationError(
-          run.error_summary ?? `Catalogue synchronization ended with status: ${syncStatusLabel(run.status)}.`,
-        );
+        setSyncMutationError(presentAdminError(
+          run.error_summary,
+          `Catalogue synchronization ended with status: ${syncStatusLabel(run.status)}.`,
+        ));
       }
       retry();
     } catch (cause: unknown) {
-      setSyncMutationError(cause instanceof Error ? cause.message : 'Catalogue synchronization failed.');
+      setSyncMutationError(presentAdminError(cause, 'Catalogue synchronization could not be started. Review provider setup and try again.'));
     } finally {
       setSyncSaving(false);
     }
@@ -573,20 +577,26 @@ function ProductsPage() {
 
   return (
     <div className="products-page">
-      <header className="products-heading">
-        <div>
-          <h1 className="page-heading">Products</h1>
-          <p>Manage customer prices and product availability by service.</p>
-        </div>
-        {!canMutate && <span className="products-readonly">Read-only access</span>}
-      </header>
+      <AdminPageHeader
+        eyebrow="Catalogue"
+        title="Products & Customer Pricing"
+        description="Manage discovered products, provider mappings, customer selling prices, and availability."
+        actions={<>
+          {!canMutate && <span className="products-readonly">Read-only access</span>}
+          <button type="button" className="products-button" onClick={retry} disabled={loading}>Refresh</button>
+        </>}
+      />
 
-      {notice && <div className="products-notice" role="status">{notice}</div>}
+      {notice && <AdminFeedback kind="success" message={notice} />}
       {error && (
-        <div className="products-error" role="alert">
-          <span>{error}</span>
-          <button type="button" className="products-button" onClick={retry}>Retry</button>
-        </div>
+        <AdminFeedback
+          kind="error"
+          title="Catalogue could not be loaded"
+          message={error.message}
+          diagnostic={canMutate ? error.diagnostic : undefined}
+          onRetry={retry}
+          retryLabel="Refresh"
+        />
       )}
 
       <nav className="products-categories" aria-label="Product categories">
@@ -742,7 +752,10 @@ function ProductsPage() {
                               className="products-button"
                               disabled={busyProduct !== null}
                               aria-label={`${product.is_active ? 'Disable' : 'Enable'} ${product.name}`}
-                              onClick={() => void toggleProduct(product)}
+                              onClick={() => {
+                                if (product.is_active) setPendingDisableProduct(product);
+                                else void toggleProduct(product);
+                              }}
                             >
                               {busyProduct === product.id
                                 ? 'Saving…'
@@ -854,9 +867,18 @@ function ProductsPage() {
               </form>
             )}
 
-            {(syncError || syncMutationError) && (
-              <p className="products-error-inline" role="alert">{syncMutationError ?? syncError}</p>
-            )}
+            {syncError && <AdminFeedback
+              kind="error"
+              message={syncError.message}
+              diagnostic={canMutate ? syncError.diagnostic : undefined}
+              onRetry={retry}
+              retryLabel="Refresh history"
+            />}
+            {syncMutationError && <AdminFeedback
+              kind="error"
+              message={syncMutationError.message}
+              diagnostic={canMutate ? syncMutationError.diagnostic : undefined}
+            />}
             <div className="products-sync-history">
               <h3>Recent synchronization</h3>
               {syncLoading ? (
@@ -884,8 +906,18 @@ function ProductsPage() {
                           <td>{formatDate(run.started_at)}</td>
                           <td>{run.added_count} / {run.updated_count} / {run.deactivated_count}</td>
                           <td>
-                            {run.error_summary ?? 'No error reported'}
-                            {run.failure_code && <small>Failure type: {run.failure_code.replace(/_/g, ' ')}</small>}
+                            {run.error_summary ? (
+                              <>
+                                {presentAdminError(run.error_summary, 'Synchronization reported an error. Review provider setup and try again.').message}
+                                {canMutate && presentAdminError(run.error_summary, 'Synchronization reported an error.').diagnostic && (
+                                  <details className="products-diagnostic">
+                                    <summary>Diagnostic details</summary>
+                                    <code>{presentAdminError(run.error_summary, 'Synchronization reported an error.').diagnostic}</code>
+                                  </details>
+                                )}
+                              </>
+                            ) : 'No error reported'}
+                            {run.failure_code && <small>Failure type: {syncStatusLabel(run.failure_code)}</small>}
                           </td>
                         </tr>
                       ))}
@@ -957,7 +989,26 @@ function ProductsPage() {
                             <span className={`products-status ${usable ? 'is-available' : 'is-unavailable'}`}>
                               {usable ? 'Usable mapping' : 'Not available'}
                             </span>
-                            {variant.sync_error && <small>{variant.sync_error}</small>}
+                            {variant.sync_error && (
+                              <>
+                                <small>{presentAdminError(
+                                  variant.sync_error,
+                                  'Provider synchronization reported an error. Review provider setup and synchronization history.',
+                                ).message}</small>
+                                {canMutate && presentAdminError(
+                                  variant.sync_error,
+                                  'Provider synchronization reported an error.',
+                                ).diagnostic && (
+                                  <details className="products-diagnostic">
+                                    <summary>Diagnostic details</summary>
+                                    <code>{presentAdminError(
+                                      variant.sync_error,
+                                      'Provider synchronization reported an error.',
+                                    ).diagnostic}</code>
+                                  </details>
+                                )}
+                              </>
+                            )}
                           </td>
                           <td>{formatDate(variant.last_synced_at)}</td>
                         </tr>
@@ -992,6 +1043,44 @@ function ProductsPage() {
               Provider acquisition costs are separate from customer selling prices and remain available
               in the authorized <Link to="/provider-costs">provider-cost records</Link>.
             </p>
+          </div>
+        )}
+      </Modal>
+
+      <Modal
+        open={pendingDisableProduct !== null}
+        title="Disable customer availability?"
+        closeDisabled={busyProduct !== null}
+        onClose={() => setPendingDisableProduct(null)}
+      >
+        {pendingDisableProduct && (
+          <div className="products-confirmation">
+            <p>
+              <strong>{pendingDisableProduct.name}</strong> will no longer be selectable by customers.
+              Its provider mapping, configured selling price, and history will remain unchanged.
+            </p>
+            <div className="products-form-actions">
+              <button
+                type="button"
+                className="products-button"
+                disabled={busyProduct !== null}
+                onClick={() => setPendingDisableProduct(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="products-button products-danger"
+                disabled={busyProduct !== null}
+                onClick={() => {
+                  const product = pendingDisableProduct;
+                  setPendingDisableProduct(null);
+                  void toggleProduct(product);
+                }}
+              >
+                Disable product
+              </button>
+            </div>
           </div>
         )}
       </Modal>

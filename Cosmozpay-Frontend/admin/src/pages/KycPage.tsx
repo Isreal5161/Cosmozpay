@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import Modal from '../components/Modal';
 import Toast from '../components/Toast';
+import AdminPageHeader from '../components/AdminPageHeader';
 import {
   fetchAdminKyc,
   reviewAdminUserKyc,
@@ -102,15 +103,11 @@ function KycPage() {
 
   return (
     <div className="kyc-page">
-      <header className="kyc-heading">
-        <div>
-          <h1 className="page-heading">KYC submissions</h1>
-          <p>Review customer submissions and the profile details relevant to virtual-account requests.</p>
-        </div>
-        <button type="button" onClick={() => setReload((current) => current + 1)} disabled={loading}>
-          Refresh
-        </button>
-      </header>
+      <AdminPageHeader
+        title="KYC submissions"
+        description="Review customer submissions and the profile details relevant to virtual-account requests."
+        actions={<button type="button" onClick={() => setReload((current) => current + 1)} disabled={loading}>Refresh</button>}
+      />
 
       <section className="panel">
         <div className="kyc-toolbar">

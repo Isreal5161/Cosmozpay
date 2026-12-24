@@ -92,7 +92,6 @@ describe('Admin Fraud page', () => {
     adminAuth.mockReturnValue(authState('admin'));
     fetchFraud.mockReset();
     reviewSignal.mockReset();
-    vi.stubGlobal('confirm', vi.fn(() => true));
     fetchFraud.mockImplementation(async ({ page }) => fraudData(page));
     reviewSignal.mockResolvedValue({
       signal_id: 'transaction:tx-1',
@@ -114,7 +113,7 @@ describe('Admin Fraud page', () => {
     let resolveRequest!: (value: AdminFraudData) => void;
     fetchFraud.mockReturnValueOnce(new Promise((resolve) => { resolveRequest = resolve; }));
     render(<FraudPage />);
-    expect(screen.getByRole('status').textContent).toContain('Loading fraud data');
+    expect(screen.getByRole('status').textContent).toContain('Loading fraud signals');
     resolveRequest(fraudData());
     expect(await screen.findByText('Filtered Alerts')).toBeTruthy();
     expect(screen.getByText('Accounts with Failed Logins')).toBeTruthy();
@@ -122,8 +121,8 @@ describe('Admin Fraud page', () => {
     cleanup();
     fetchFraud.mockRejectedValueOnce(new Error('Fraud API unavailable')).mockResolvedValueOnce(fraudData());
     render(<FraudPage />);
-    expect((await screen.findByRole('alert')).textContent).toContain('Fraud API unavailable');
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('Fraud signals could not be loaded.');
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByText('ref-1')).toBeTruthy();
   });
 
@@ -170,11 +169,14 @@ describe('Admin Fraud page', () => {
     const reviewButton = screen.getByRole('button', { name: 'review transaction:tx-1' });
     fireEvent.click(reviewButton);
 
+    expect(reviewSignal).not.toHaveBeenCalled();
+    const dialog = screen.getByRole('dialog', { name: 'Confirm investigation action' });
+    expect(within(dialog).getByText(/does not change the underlying transaction or account/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm action' }));
     await waitFor(() => expect(reviewSignal).toHaveBeenCalledWith({
       signal_id: 'transaction:tx-1',
       action: 'review',
     }));
-    expect(window.confirm).toHaveBeenCalled();
     expect(reviewButton.hasAttribute('disabled')).toBe(true);
     fireEvent.click(reviewButton);
     expect(reviewSignal).toHaveBeenCalledTimes(1);

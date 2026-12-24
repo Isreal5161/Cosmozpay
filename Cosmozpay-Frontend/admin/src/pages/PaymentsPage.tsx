@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import Modal from '../components/Modal';
+import AdminPageHeader from '../components/AdminPageHeader';
 import {
   fetchAdminPaymentDetails,
   fetchAdminPayments,
@@ -110,17 +111,11 @@ function PaymentsPage() {
 
   return (
     <div className="transactions-page payments-page">
-      <header className="transactions-heading">
-        <div>
-          <h1 className="page-heading">Payment Management</h1>
-          <p className="transactions-subtitle">
-            Monitor recorded wallet funding, payments, transfers and bank payouts.
-          </p>
-        </div>
-        <button type="button" className="wallet-button" onClick={refresh} disabled={loading}>
-          Refresh
-        </button>
-      </header>
+      <AdminPageHeader
+        title="Payment Management"
+        description="Monitor recorded wallet funding, payments, transfers and bank payouts."
+        actions={<button type="button" className="wallet-button" onClick={refresh} disabled={loading}>Refresh</button>}
+      />
 
       <section className="transactions-summary" aria-label="Payment totals">
         <SummaryCard title="Matching records" value={result?.summary.total} loading={loading} />

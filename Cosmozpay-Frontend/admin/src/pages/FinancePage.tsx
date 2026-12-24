@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import Modal from '../components/Modal';
+import AdminPageHeader from '../components/AdminPageHeader';
 import {
   fetchAdminFinanceReport,
   fetchAdminFinanceTransaction,
@@ -113,17 +114,11 @@ function FinancePage() {
 
   return (
     <div className="transactions-page finance-page">
-      <header className="transactions-heading">
-        <div>
-          <h1 className="page-heading">Finance Management</h1>
-          <p className="transactions-subtitle">
-            Financial activity is reported from persisted transaction and wallet ledger records.
-          </p>
-        </div>
-        <button type="button" className="wallet-button" onClick={refresh} disabled={loading}>
-          Refresh
-        </button>
-      </header>
+      <AdminPageHeader
+        title="Finance Management"
+        description="Financial activity is reported from persisted transaction and wallet ledger records."
+        actions={<button type="button" className="wallet-button" onClick={refresh} disabled={loading}>Refresh</button>}
+      />
 
       {report && (
         <section className="finance-overview" aria-label="Financial overview">

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useAdminAuth } from '../auth/AdminAuthContext';
+import AdminFeedback, { presentAdminError, type AdminErrorPresentation } from '../components/AdminFeedback';
 import {
   fetchFamilies,
   fetchProducts,
@@ -51,10 +52,6 @@ function canManage(role: string | undefined): boolean {
   return ['admin', 'super_admin'].includes((role ?? '').trim().toLowerCase().replace(/[\s-]/g, '_'));
 }
 
-function errorText(cause: unknown, fallback: string): string {
-  return cause instanceof Error ? cause.message : fallback;
-}
-
 function formatDate(value: string | null | undefined): string {
   if (!value) return 'Not recorded';
   const date = new Date(value);
@@ -63,6 +60,10 @@ function formatDate(value: string | null | undefined): string {
 
 function datetimeInputValue(date: Date): string {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
+
+function humanize(value: string): string {
+  return value.toLowerCase().replace(/_/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
 function ProviderOperationsPage() {
@@ -118,7 +119,7 @@ function ProviderOperationsPage() {
   const [discoveryLoading, setDiscoveryLoading] = useState(true);
   const [comparisonLoading, setComparisonLoading] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<AdminErrorPresentation | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   const comparisonRequest = useRef(0);
@@ -130,7 +131,7 @@ function ProviderOperationsPage() {
       if (!active) return;
       setProviders(providerRows);
     }).catch((cause: unknown) => {
-      if (active) setError(errorText(cause, 'Unable to load provider setup.'));
+      if (active) setError(presentAdminError(cause, 'Provider setup could not be loaded. Refresh and try again.'));
     }).finally(() => {
       if (active) setSetupLoading(false);
     });
@@ -150,7 +151,7 @@ function ProviderOperationsPage() {
     }).then((discoveries) => {
       if (active) setDiscoveryPage(discoveries);
     }).catch((cause: unknown) => {
-      if (active) setError(errorText(cause, 'Unable to load catalogue discoveries.'));
+      if (active) setError(presentAdminError(cause, 'Catalogue discoveries could not be loaded. Refresh and try again.'));
     }).finally(() => {
       if (active) setDiscoveryLoading(false);
     });
@@ -168,7 +169,7 @@ function ProviderOperationsPage() {
       setFamilies(familyRows);
       setProducts(productRows);
     }).catch((cause: unknown) => {
-      if (active) setError(errorText(cause, 'Unable to load product mapping options.'));
+      if (active) setError(presentAdminError(cause, 'Product mapping options could not be loaded. Refresh and try again.'));
     }).finally(() => {
       if (active) setMappingOptionsLoading(false);
     });
@@ -200,7 +201,7 @@ function ProviderOperationsPage() {
       setProviderFormOpen(false);
       setReload((value) => value + 1);
     } catch (cause) {
-      setError(errorText(cause, 'Unable to create provider.'));
+      setError(presentAdminError(cause, 'Provider could not be created. Review the details and try again.'));
     } finally {
       setSaving(false);
     }
@@ -257,7 +258,7 @@ function ProviderOperationsPage() {
       setSelectedDiscovery(null);
       setReload((value) => value + 1);
     } catch (cause) {
-      setError(errorText(cause, 'Unable to map catalogue discovery.'));
+      setError(presentAdminError(cause, 'The discovery could not be mapped. Review the selection and try again.'));
     } finally {
       setSaving(false);
     }
@@ -266,7 +267,7 @@ function ProviderOperationsPage() {
   async function submitReject(event: FormEvent<HTMLFormElement>, discovery: CatalogueDiscovery) {
     event.preventDefault();
     if (!rejectReason.trim()) {
-      setError('Enter a reason before rejecting a discovery.');
+      setError({ message: 'Enter a reason before rejecting a discovery.' });
       return;
     }
     setSaving(true);
@@ -278,7 +279,7 @@ function ProviderOperationsPage() {
       setRejectReason('');
       setReload((value) => value + 1);
     } catch (cause) {
-      setError(errorText(cause, 'Unable to reject catalogue discovery.'));
+      setError(presentAdminError(cause, 'The discovery could not be rejected. Review the reason and try again.'));
     } finally {
       setSaving(false);
     }
@@ -301,7 +302,7 @@ function ProviderOperationsPage() {
       if (requestId === comparisonRequest.current) setComparison(result);
     } catch (cause) {
       if (requestId === comparisonRequest.current) {
-        setError(errorText(cause, 'Unable to load provider comparison.'));
+        setError(presentAdminError(cause, 'Provider comparison could not be loaded. Refresh and try again.'));
       }
     } finally {
       if (requestId === comparisonRequest.current) setComparisonLoading(false);
@@ -311,12 +312,12 @@ function ProviderOperationsPage() {
   async function submitObservation(event: FormEvent<HTMLFormElement>, variantId: string) {
     event.preventDefault();
     if (!selectedProductId || !costDraft.amount.trim() || !costDraft.source_reference.trim()) {
-      setError('Enter a cost amount and evidence source reference.');
+      setError({ message: 'Enter a cost amount and evidence source reference.' });
       return;
     }
     const amount = Number(costDraft.amount);
     if (!Number.isFinite(amount) || amount <= 0) {
-      setError('Provider cost must be a positive amount.');
+      setError({ message: 'Provider cost must be a positive amount.' });
       return;
     }
     setSaving(true);
@@ -340,7 +341,7 @@ function ProviderOperationsPage() {
       });
       setComparison(await fetchProviderComparison(selectedProductId));
     } catch (cause) {
-      setError(errorText(cause, 'Unable to save provider cost observation.'));
+      setError(presentAdminError(cause, 'The admin-configured cost could not be saved. Review the values and try again.'));
     } finally {
       setSaving(false);
     }
@@ -357,10 +358,18 @@ function ProviderOperationsPage() {
           </p>
         </div>
         {!canEdit && <span className="provider-operations-readonly">Read-only access</span>}
+        <button className="provider-operations-secondary" type="button" onClick={() => setReload((value) => value + 1)}>
+          Refresh data
+        </button>
       </header>
 
-      {error && <div role="alert" className="provider-operations-alert">{error}</div>}
-      {message && <div role="status" className="provider-operations-success">{message}</div>}
+      {error && <AdminFeedback
+        kind="error"
+        title="Provider operation needs attention"
+        message={error.message}
+        diagnostic={canEdit ? error.diagnostic : undefined}
+      />}
+      {message && <AdminFeedback kind="success" message={message} />}
 
       <nav className="provider-operations-tabs" aria-label="Provider operations sections">
         <button type="button" className={section === 'providers' ? 'selected' : ''} onClick={() => setSection('providers')}>
@@ -419,14 +428,17 @@ function ProviderOperationsPage() {
                 <div className="provider-readiness-card-top">
                   <div><h3>{provider.name}</h3><span>{provider.code} · {provider.category ?? 'Category not assigned'}</span></div>
                   <span className={`provider-operations-badge ${provider.runtime_configuration_ready ? 'ready' : 'needs-attention'}`}>
-                    {provider.runtime_configuration_ready ? 'Runtime ready' : 'Setup needed'}
+                    {provider.runtime_configuration_ready ? 'Configuration present' : 'Setup needed'}
                   </span>
                 </div>
                 <dl>
-                  <div><dt>Environment</dt><dd>{provider.environment ?? 'Not set'}</dd></div>
-                  <div><dt>Provider status</dt><dd>{provider.status}{provider.is_active ? ' · Active' : ' · Inactive'}</dd></div>
+                  <div><dt>Environment</dt><dd>{provider.environment ? humanize(provider.environment) : 'Not set'}</dd></div>
+                  <div><dt>Provider status</dt><dd>{humanize(provider.status)} · {provider.is_active ? 'Active' : 'Inactive'}</dd></div>
                   <div><dt>Supported categories</dt><dd>{provider.supported_categories.length ? provider.supported_categories.join(', ') : 'None listed'}</dd></div>
                 </dl>
+                <p className="provider-readiness-clarification">
+                  Configuration presence does not verify provider authentication or live connectivity.
+                </p>
                 {provider.missing_configuration.length > 0 && (
                   <div className="provider-readiness-notes"><strong>Missing configuration</strong><ul>{provider.missing_configuration.map((item) => <li key={item}>{item}</li>)}</ul></div>
                 )}
@@ -476,7 +488,7 @@ function ProviderOperationsPage() {
                       )}
                       <small>{discovery.is_available ? 'Available at provider' : 'Unavailable at provider'}</small>
                     </td>
-                    <td><span className="provider-operations-badge">{discovery.status}</span>{discovery.mapped_product_id && <small>Product mapped</small>}</td>
+                    <td><span className="provider-operations-badge">{humanize(discovery.status)}</span>{discovery.mapped_product_id && <small>Mapped to customer product</small>}</td>
                     <td><small>First {formatDate(discovery.first_seen_at)}</small><small>Last {formatDate(discovery.last_seen_at)}</small></td>
                     <td><div className="provider-operations-actions">
                       {canEdit && <button className="provider-operations-secondary" type="button" onClick={() => startMapping(discovery)}>Map</button>}
@@ -551,7 +563,7 @@ function ProviderOperationsPage() {
             <option value="">Choose a product</option>{products.map((product) => <option key={product.id} value={product.id}>{product.code} · {product.name}</option>)}
           </select></label>
           <div className="provider-operations-warning" role="note">
-            Catalogue values are provider-listed prices, not provider costs. Admin-configured costs and resulting margins are estimates, not verified evidence. Verified actual or contractual costs remain unavailable until an independent evidence-review workflow exists; this page cannot assert those classes.
+            Catalogue values are provider-listed prices, not provider costs. This form records admin-configured estimates only. Verified actual or contractual evidence is shown only when returned by the backend evidence workflow; this form cannot create those classifications.
           </div>
           {comparisonLoading && selectedProductId && <p aria-live="polite">Loading provider comparison…</p>}
           {comparison && <div className="provider-operations-panel comparison-summary">
@@ -573,9 +585,15 @@ function ProviderOperationsPage() {
                 <div><span>Provider cost evidence</span><strong>{provider.cost
                   ? provider.cost.amount === null ? 'Unavailable' : `${provider.cost.currency} ${provider.cost.amount}`
                   : 'No cost evidence'}</strong><small>{provider.cost
-                    ? `${provider.cost.evidence_class} · ${provider.cost.source_reference ?? 'No source reference'}`
+                    ? `${humanize(provider.cost.evidence_class)} · ${provider.cost.source_reference ?? 'No source reference'}`
                     : 'Configure an admin observation to record cost'}</small></div>
-                <div><span>Margin</span><strong>{provider.margin.amount === null ? 'Unavailable' : `${provider.margin.currency ?? ''} ${provider.margin.amount}`}</strong><small className={`margin-${provider.margin.classification.toLowerCase()}`}>{provider.margin.classification === 'ESTIMATED' ? 'Estimated · not verified' : provider.margin.classification}</small></div>
+                <div>
+                  <span>Margin</span>
+                  <strong>{provider.margin.amount === null ? 'Unavailable' : `${provider.margin.currency ?? ''} ${provider.margin.amount}`}</strong>
+                  <small className={`margin-${provider.margin.classification.toLowerCase()}`}>
+                    {provider.margin.classification === 'ESTIMATED' ? 'Estimated · not verified' : humanize(provider.margin.classification)}
+                  </small>
+                </div>
               </div>
               <div className="provider-evidence-history">
                 <h4>Evidence history returned for this variant</h4>

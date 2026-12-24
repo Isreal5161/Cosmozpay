@@ -1,4 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
+import AdminFeedback, { presentAdminError } from '../components/AdminFeedback';
+import AdminLoadingState from '../components/AdminLoadingState';
+import AdminPageHeader from '../components/AdminPageHeader';
 import Toast from '../components/Toast';
 import { useAdminAuth } from '../auth/AdminAuthContext';
 import {
@@ -46,6 +49,8 @@ function NotificationsPage() {
   const { admin } = useAdminAuth();
   const [notifications, setNotifications] = useState<NotificationCampaign[]>([]);
   const [loading, setLoading] = useState(true);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [historyRefreshVersion, setHistoryRefreshVersion] = useState(0);
   const [sending, setSending] = useState(false);
   const [checkingKeys, setCheckingKeys] = useState<string[]>([]);
   const [toast, setToast] = useState<string | null>(null);
@@ -190,12 +195,13 @@ function NotificationsPage() {
     let active = true;
     const load = async () => {
       setLoading(true);
+      setHistoryError(null);
       try {
         const data = await fetchNotificationHistory();
         if (active) setNotifications(data.items);
       } catch (error) {
         if (active) {
-          setToast(error instanceof Error ? error.message : 'Unable to load notification history.');
+          setHistoryError(presentAdminError(error, 'Notification history could not be loaded. Refresh and try again.').message);
         }
       } finally {
         if (active) setLoading(false);
@@ -205,7 +211,7 @@ function NotificationsPage() {
     return () => {
       active = false;
     };
-  }, [admin?.id]);
+  }, [admin?.id, historyRefreshVersion]);
 
   useEffect(() => {
     pageActiveRef.current = true;
@@ -408,24 +414,54 @@ function NotificationsPage() {
   );
 
   return (
-    <div>
-      <h1 className="page-heading">Notifications</h1>
+    <main className="admin-page notifications-page">
+      <AdminPageHeader
+        title="Notifications"
+        description="Create supported campaigns and review their persisted submission status."
+        actions={<button type="button" onClick={() => setHistoryRefreshVersion((version) => version + 1)} disabled={loading}>Refresh history</button>}
+      />
       <section className="panel">
         <h2 className="section-title">Send Notification</h2>
-        <div style={{ display: 'grid', gap: 12 }}>
-          <input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="Title" style={{ padding: '8px 12px', borderRadius: 8, border: '1px solid #dbe2ef' }} />
-          <textarea value={form.message} onChange={(e) => setForm({ ...form, message: e.target.value })} placeholder="Message" style={{ padding: '8px 12px', borderRadius: 8, border: '1px solid #dbe2ef', minHeight: 90 }} />
-          <input value={form.preview} onChange={(e) => setForm({ ...form, preview: e.target.value })} placeholder="Preview text" style={{ padding: '8px 12px', borderRadius: 8, border: '1px solid #dbe2ef' }} />
-          <select aria-label="Notification type" value={form.notification_type} onChange={(e) => setForm({ ...form, notification_type: e.target.value as NotificationPayload['notification_type'] })} style={{ padding: '8px 12px', borderRadius: 8, border: '1px solid #dbe2ef' }}><option value="Push" disabled>Push (Not available yet)</option><option value="In-App">In-App</option><option value="Email">Email</option><option value="SMS" disabled>SMS (Not available yet)</option><option value="Broadcast">Broadcast (In-App)</option></select>
-          <select value={form.audience} onChange={(e) => setForm({ ...form, audience: e.target.value as NotificationAudience })} style={{ padding: '8px 12px', borderRadius: 8, border: '1px solid #dbe2ef' }}><option>All Users</option><option>Verified Users</option><option>Unverified Users</option><option>Inactive Users</option><option>Users with Wallet Balance</option><option value="Users by Network" disabled>Users by Network (Not available yet)</option></select>
+        <div className="notification-form-grid">
+          <label className="notification-field" htmlFor="notification-title">Title
+            <input id="notification-title" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="Title" />
+          </label>
+          <label className="notification-field" htmlFor="notification-message">Message
+            <textarea id="notification-message" value={form.message} onChange={(e) => setForm({ ...form, message: e.target.value })} placeholder="Message" />
+          </label>
+          <label className="notification-field" htmlFor="notification-preview">Preview text
+            <input id="notification-preview" value={form.preview} onChange={(e) => setForm({ ...form, preview: e.target.value })} placeholder="Preview text" />
+          </label>
+          <label className="notification-field" htmlFor="notification-type">Notification type
+            <select id="notification-type" aria-label="Notification type" value={form.notification_type} onChange={(e) => setForm({ ...form, notification_type: e.target.value as NotificationPayload['notification_type'] })}>
+              <option value="Push" disabled>Push (Not available yet)</option><option value="In-App">In-App</option><option value="Email">Email</option><option value="SMS" disabled>SMS (Not available yet)</option><option value="Broadcast">Broadcast (In-App)</option>
+            </select>
+          </label>
+          <label className="notification-field" htmlFor="notification-audience">Audience
+            <select id="notification-audience" value={form.audience} onChange={(e) => setForm({ ...form, audience: e.target.value as NotificationAudience })}>
+              <option>All Users</option><option>Verified Users</option><option>Unverified Users</option><option>Inactive Users</option><option>Users with Wallet Balance</option><option value="Users by Network" disabled>Users by Network (Not available yet)</option>
+            </select>
+          </label>
           {unsupportedChannel && <div role="status">Push and SMS broadcasts are not available yet. Select Email or In-App.</div>}
           {unsupportedAudience && <div role="status">Network targeting is not available yet. Select another audience.</div>}
           {form.notification_type === 'Email' && <div role="status">Provider acceptance is not confirmation of delivery to the recipient.</div>}
-          <button onClick={() => void send()} disabled={sending || unsupportedChannel || unsupportedAudience || inaccessibleSubmissionForForm} aria-busy={sending} style={{ padding: '10px 16px', borderRadius: 8, border: 'none', background: '#1d4ed8', color: 'white', cursor: 'pointer', width: 180 }}>Send</button>
+          <div className="notification-form-actions">
+            <button type="button" className="admin-button-primary" onClick={() => void send()} disabled={sending || unsupportedChannel || unsupportedAudience || inaccessibleSubmissionForForm} aria-busy={sending}>
+              {sending ? 'Sending…' : 'Send'}
+            </button>
+          </div>
         </div>
       </section>
+      {historyError && (
+        <AdminFeedback
+          kind="error"
+          title="Notification history needs attention"
+          message={historyError}
+          onRetry={() => setHistoryRefreshVersion((version) => version + 1)}
+        />
+      )}
       {pendingSubmissions.length > 0 && (
-        <section className="panel">
+        <section className="panel notification-submissions">
           <h2 className="section-title">Submissions needing review</h2>
           <ul>
             {pendingSubmissions.map((submission) => (
@@ -516,10 +552,20 @@ function NotificationsPage() {
       )}
       <section className="panel">
         <h2 className="section-title">Notification History</h2>
-        {loading ? <div>Loading notifications…</div> : <table className="table"><thead><tr><th>Title</th><th>Type</th><th>Audience</th><th>Status</th><th>Date</th></tr></thead><tbody>{notifications.map((notif) => <tr key={notif.id}><td>{notif.title}</td><td>{notif.type}</td><td>{notif.audience}</td><td>{notif.status}</td><td>{(notif.created_at ?? notif.sent_at)?.slice(0, 10) ?? '—'}</td></tr>)}</tbody></table>}
+        {loading ? <AdminLoadingState label="Loading notification history…" /> : (
+          <div className="admin-table-scroll">
+            <table className="table">
+              <thead><tr><th>Title</th><th>Type</th><th>Audience</th><th>Status</th><th>Date</th></tr></thead>
+              <tbody>
+                {notifications.map((notif) => <tr key={notif.id}><td>{notif.title}</td><td>{notif.type}</td><td>{notif.audience}</td><td>{notif.status}</td><td>{(notif.created_at ?? notif.sent_at)?.slice(0, 10) ?? '—'}</td></tr>)}
+                {!notifications.length && <tr><td colSpan={5} className="admin-table-empty">{historyError ? 'History is unavailable.' : 'No notifications have been recorded.'}</td></tr>}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
       {toast && <Toast message={toast} onClose={() => setToast(null)} />}
-    </div>
+    </main>
   );
 }
 

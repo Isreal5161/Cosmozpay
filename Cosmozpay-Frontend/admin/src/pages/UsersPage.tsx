@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import Modal from '../components/Modal';
 import Toast from '../components/Toast';
+import AdminFeedback, { presentAdminError } from '../components/AdminFeedback';
+import AdminPageHeader from '../components/AdminPageHeader';
 import {
   fetchAdminUserActivity,
   fetchAdminUser,
@@ -503,14 +505,18 @@ function UsersPage() {
     sortBy === field ? (sortOrder === 'asc' ? ' ↑' : ' ↓') : '';
 
   return (
-    <div>
-      <h1 className="page-heading">User Management</h1>
+    <main className="admin-page users-page">
+      <AdminPageHeader
+        title="User Management"
+        description="Review customer accounts and access their wallet, KYC, transaction, activity, and session records."
+        actions={<button type="button" onClick={() => setRefreshVersion((version) => version + 1)} disabled={loading}>Refresh</button>}
+      />
       <section className="panel">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 16 }}>
-          <h2 className="section-title" style={{ margin: 0 }}>
+        <div className="users-list-heading">
+          <h2 className="section-title">
             All Users ({userList?.total ?? (loading ? '…' : 0)})
           </h2>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <div className="users-list-filters">
             <input
               aria-label="Search users"
               value={search}
@@ -531,14 +537,16 @@ function UsersPage() {
         </div>
 
         {error && (
-          <div role="alert" style={{ padding: 12, marginBottom: 12, color: '#b91c1c', background: '#fef2f2', borderRadius: 8 }}>
-            <span>{error}</span>
-            <button onClick={() => setRefreshVersion((version) => version + 1)} style={{ marginLeft: 12 }}>Retry</button>
-          </div>
+          <AdminFeedback
+            kind="error"
+            title="User records could not be loaded"
+            message={presentAdminError(error, 'User records could not be loaded.').message}
+            onRetry={() => setRefreshVersion((version) => version + 1)}
+          />
         )}
 
-        <div style={{ overflowX: 'auto' }} aria-busy={loading}>
-          <table className="table" style={{ minWidth: 760 }}>
+        <div className="admin-table-scroll" aria-busy={loading}>
+          <table className="table users-table">
             <thead>
               <tr>
                 <th><button onClick={() => toggleSort('first_name')}>Name{sortIndicator('first_name')}</button></th>
@@ -557,21 +565,21 @@ function UsersPage() {
               ) : !error && userList?.items.map((user) => (
                 <tr key={user.id}>
                   <td>
-                    <button onClick={() => openUser(user.id)} style={{ border: 'none', background: 'transparent', color: '#1d4ed8', cursor: 'pointer', padding: 0 }}>
+                    <button className="users-name-link" onClick={() => openUser(user.id)}>
                       {displayName(user)}
                     </button>
                   </td>
                   <td>{user.email}</td>
                   <td>{user.phone || 'Not available'}</td>
                   <td>
-                    <span style={{ padding: '4px 8px', borderRadius: 4, background: user.is_active && user.status === 'active' && !user.is_blocked && !user.is_suspended ? '#d1fae5' : '#f3f4f6', fontSize: 12 }}>
+                    <span className={`user-status-badge${user.is_active && user.status === 'active' && !user.is_blocked && !user.is_suspended ? ' is-active' : ''}`}>
                       {displayStatus(user)}
                     </span>
                   </td>
                   <td>{formatDate(user.created_at)}</td>
                   <td>
                     <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                      <button onClick={() => openUser(user.id)} style={{ padding: '6px 8px' }}>View</button>
+                      <button onClick={() => openUser(user.id)}>View</button>
                       <select
                         aria-label={`Manage ${displayName(user)}`}
                         value=""
@@ -593,14 +601,14 @@ function UsersPage() {
         </div>
 
         {!loading && !error && userList?.items.length === 0 && (
-          <div style={{ padding: 20, textAlign: 'center', color: '#4b5563' }}>
+          <div className="admin-table-empty">
             {debouncedSearch || status ? 'No users match the selected search or filter.' : 'No users are available.'}
           </div>
         )}
         {userList && userList.total_pages > 0 && (
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginTop: 16 }}>
+          <div className="users-pagination">
             <span>Page {userList.page} of {userList.total_pages} · {userList.total} users</span>
-            <div style={{ display: 'flex', gap: 8 }}>
+            <div className="users-pagination-actions">
               <button disabled={loading || page <= 1} onClick={() => setPage((current) => current - 1)}>Previous</button>
               <button disabled={loading || page >= userList.total_pages} onClick={() => setPage((current) => current + 1)}>Next</button>
             </div>
@@ -933,7 +941,7 @@ function UsersPage() {
         )}
       </Modal>
       {toast && <Toast message={toast} onClose={() => setToast(null)} />}
-    </div>
+    </main>
   );
 }
 

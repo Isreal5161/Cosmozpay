@@ -1,29 +1,57 @@
 import { NavLink, useNavigate } from 'react-router-dom';
 import { useAdminAuth } from '../auth/AdminAuthContext';
 
-const links = [
-  { to: '/', label: 'Dashboard' },
-  { to: '/users', label: 'Users' },
-  { to: '/wallet', label: 'Wallet' },
-  { to: '/transactions', label: 'Transactions' },
-  { to: '/payments', label: 'Payments' },
-  { to: '/finance', label: 'Finance' },
-  { to: '/provider-costs', label: 'Provider Costs' },
-  { to: '/provider-operations', label: 'Provider Operations' },
-  { to: '/kyc', label: 'KYC' },
-  { to: '/fraud', label: 'Fraud' },
-  { to: '/support', label: 'Support' },
-  { to: '/notifications', label: 'Notifications' },
-  { to: '/reports', label: 'Reports' },
-  { to: '/products', label: 'Products' },
-  { to: '/merchants', label: 'Merchants' },
-  { to: '/staff', label: 'Staff' },
-  { to: '/settings', label: 'Settings' },
-  { to: '/security', label: 'Security' },
-  { to: '/marketing', label: 'Marketing' },
-  { to: '/audit', label: 'Audit' },
-  { to: '/api', label: 'API' },
-  { to: '/monitoring', label: 'Monitoring' }
+const navigationGroups = [
+  {
+    label: 'Overview',
+    links: [{ to: '/', label: 'Dashboard' }],
+  },
+  {
+    label: 'Customer operations',
+    links: [
+      { to: '/users', label: 'Users' },
+      { to: '/wallet', label: 'Wallet' },
+      { to: '/transactions', label: 'Transactions' },
+      { to: '/payments', label: 'Payments' },
+      { to: '/notifications', label: 'Notifications' },
+    ],
+  },
+  {
+    label: 'Catalogue & providers',
+    links: [
+      { to: '/products', label: 'Products' },
+      { to: '/provider-operations', label: 'Provider Operations' },
+      { to: '/provider-costs', label: 'Provider Costs' },
+    ],
+  },
+  {
+    label: 'Risk & support',
+    links: [
+      { to: '/kyc', label: 'KYC' },
+      { to: '/fraud', label: 'Fraud' },
+      { to: '/support', label: 'Support' },
+    ],
+  },
+  {
+    label: 'Finance & reporting',
+    links: [
+      { to: '/finance', label: 'Finance' },
+      { to: '/reports', label: 'Reports' },
+    ],
+  },
+  {
+    label: 'Administration',
+    links: [
+      { to: '/merchants', label: 'Merchants' },
+      { to: '/staff', label: 'Staff' },
+      { to: '/settings', label: 'Settings' },
+      { to: '/security', label: 'Security' },
+      { to: '/marketing', label: 'Marketing' },
+      { to: '/audit', label: 'Audit' },
+      { to: '/api', label: 'API' },
+      { to: '/monitoring', label: 'Monitoring' },
+    ],
+  },
 ];
 
 function Sidebar() {
@@ -37,19 +65,31 @@ function Sidebar() {
 
   return (
     <aside className="sidebar">
-      <div className="logo">CosmozPay Admin</div>
-      {links.map((link) => (
-        <NavLink key={link.to} to={link.to} className={({ isActive }) => (isActive ? 'nav-link active' : 'nav-link')}>
-          {link.label}
-        </NavLink>
-      ))}
-      <button
-        className="nav-link"
-        type="button"
-        onClick={() => void handleLogout()}
-        style={{ border: 0, background: 'transparent', cursor: 'pointer', font: 'inherit', textAlign: 'left' }}
-      >
-        Logout
+      <div className="sidebar-brand">
+        <span className="sidebar-brand-mark" aria-hidden="true">C</span>
+        <span className="sidebar-brand-name">CosmozPay<small>ADMIN</small></span>
+      </div>
+      <nav className="sidebar-navigation" aria-label="Primary navigation">
+        {navigationGroups.map((group) => (
+          <section className="sidebar-navigation-group" key={group.label}>
+            <h2>{group.label}</h2>
+            <div>
+              {group.links.map((link) => (
+                <NavLink
+                  key={link.to}
+                  to={link.to}
+                  end={link.to === '/'}
+                  className={({ isActive }) => (isActive ? 'nav-link active' : 'nav-link')}
+                >
+                  {link.label}
+                </NavLink>
+              ))}
+            </div>
+          </section>
+        ))}
+      </nav>
+      <button className="sidebar-logout" type="button" onClick={() => void handleLogout()}>
+        Sign out
       </button>
     </aside>
   );

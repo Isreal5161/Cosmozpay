@@ -404,10 +404,15 @@ describe('Admin Products experience', () => {
     ));
   });
 
-  it('enables and disables products through the Admin product API', async () => {
+  it('requires confirmation before disabling customer availability', async () => {
     renderPage();
     await screen.findByText('MTN 100');
     fireEvent.click(screen.getByRole('button', { name: 'Disable MTN 100' }));
+
+    expect(updateProduct).not.toHaveBeenCalled();
+    const dialog = screen.getByRole('dialog', { name: 'Disable customer availability?' });
+    expect(within(dialog).getByText(/provider mapping, configured selling price, and history will remain unchanged/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Disable product' }));
 
     await waitFor(() => expect(updateProduct).toHaveBeenCalledWith(product.id, { is_active: false }));
     expect(await screen.findByText('MTN 100 disabled.')).toBeTruthy();
@@ -503,7 +508,11 @@ describe('Admin Products experience', () => {
     expect(screen.getByText('Failed')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Run provider sync' }));
 
-    expect((await screen.findByRole('alert')).textContent).toContain('configured provider record was not found');
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('This provider has not been configured yet.');
+    const diagnostics = screen.getAllByText('Diagnostic details');
+    fireEvent.click(diagnostics[0]);
+    expect(diagnostics[0].closest('details')?.open).toBe(true);
     expect(screen.queryByText(/Catalogue sync completed/)).toBeNull();
     expect(triggerSync).toHaveBeenCalledWith({
       provider_code: 'aidapay',
@@ -516,8 +525,10 @@ describe('Admin Products experience', () => {
     fetchProducts.mockRejectedValue(new Error('Catalogue service unavailable'));
     renderPage();
 
-    expect((await screen.findByRole('alert')).textContent).toContain('Catalogue service unavailable');
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('Products could not be loaded. Refresh and try again.');
+    expect(alert.textContent).toContain('Catalogue service unavailable');
     expect(screen.queryByText('MTN 100')).toBeNull();
-    expect(screen.getByText(/Products could not be loaded/)).toBeTruthy();
+    expect(screen.getAllByText(/Products could not be loaded/).length).toBeGreaterThan(0);
   });
 });

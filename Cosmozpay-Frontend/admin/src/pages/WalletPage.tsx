@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Modal from '../components/Modal';
 import Toast from '../components/Toast';
+import AdminPageHeader from '../components/AdminPageHeader';
 import { useAdminAuth } from '../auth/AdminAuthContext';
 import {
   adjustAdminWallet,
@@ -466,8 +467,12 @@ function WalletPage() {
   };
 
   return (
-    <div>
-      <h1 className="page-heading">Wallet Management</h1>
+    <main className="admin-page wallet-page">
+      <AdminPageHeader
+        title="Wallet Management"
+        description="Review wallet balances and ledger records. Administrative adjustments are recorded with audit details."
+        actions={<button type="button" className="wallet-button" onClick={() => setReloadVersion((version) => version + 1)} disabled={loading}>Refresh wallets</button>}
+      />
       <section className="panel" aria-busy={loading}>
         <div className="wallet-toolbar">
           <h2 className="section-title" style={{ margin: 0 }}>Wallet directory</h2>
@@ -748,7 +753,7 @@ function WalletPage() {
       </Modal>
 
       {toast && <Toast message={toast} onClose={() => setToast(null)} />}
-    </div>
+    </main>
   );
 }
 

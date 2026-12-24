@@ -1,4 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
+import AdminFeedback, { presentAdminError, type AdminErrorPresentation } from '../components/AdminFeedback';
+import AdminLoadingState from '../components/AdminLoadingState';
+import AdminPageHeader from '../components/AdminPageHeader';
 import {
   fetchSupportAssignees,
   fetchSupportTickets,
@@ -11,34 +14,21 @@ import {
   updateSupportTicket,
 } from '../services/adminSupport';
 
-const priorityColors: Record<SupportPriority, { background: string; color: string }> = {
-  low: { background: '#d1fae5', color: '#065f46' },
-  normal: { background: '#dbeafe', color: '#1d4ed8' },
-  high: { background: '#fef3c7', color: '#92400e' },
-  urgent: { background: '#fee2e2', color: '#991b1b' },
-};
-
-const statusColors: Record<SupportStatus, { background: string; color: string }> = {
-  open: { background: '#fee2e2', color: '#991b1b' },
-  in_progress: { background: '#e0e7ff', color: '#3730a3' },
-  waiting_customer: { background: '#fef3c7', color: '#92400e' },
-  resolved: { background: '#dcfce7', color: '#166534' },
-  closed: { background: '#f3f4f6', color: '#374151' },
-};
-
 const initialFilters: SupportFilters = { page: 1, page_size: 10 };
 
 function SupportPage() {
   const [filters, setFilters] = useState<SupportFilters>(initialFilters);
   const [tickets, setTickets] = useState<SupportTicket[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<AdminErrorPresentation | null>(null);
+  const [refreshVersion, setRefreshVersion] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [selectedTicket, setSelectedTicket] = useState<SupportTicket | null>(null);
   const [pendingUpdate, setPendingUpdate] = useState<string | null>(null);
   const [assignees, setAssignees] = useState<SupportAssignee[]>([]);
   const [assigneesLoading, setAssigneesLoading] = useState(true);
-  const [assigneeError, setAssigneeError] = useState<string | null>(null);
+  const [assigneeError, setAssigneeError] = useState<AdminErrorPresentation | null>(null);
+  const [assigneeRefreshVersion, setAssigneeRefreshVersion] = useState(0);
   const [assignmentSelection, setAssignmentSelection] = useState('');
   const [assignmentUpdating, setAssignmentUpdating] = useState(false);
   const [replyDraft, setReplyDraft] = useState('');
@@ -58,7 +48,7 @@ function SupportPage() {
       })
       .catch((requestError: unknown) => {
         if (!active) return;
-        setError(requestError instanceof Error ? requestError.message : 'Unable to load support tickets.');
+        setError(presentAdminError(requestError, 'Support tickets could not be loaded.'));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -66,7 +56,7 @@ function SupportPage() {
     return () => {
       active = false;
     };
-  }, [filters]);
+  }, [filters, refreshVersion]);
 
   useEffect(() => {
     let active = true;
@@ -77,7 +67,7 @@ function SupportPage() {
       })
       .catch((requestError: unknown) => {
         if (active) {
-          setAssigneeError(requestError instanceof Error ? requestError.message : 'Unable to load eligible administrators.');
+          setAssigneeError(presentAdminError(requestError, 'Eligible administrators could not be loaded.'));
         }
       })
       .finally(() => {
@@ -86,7 +76,7 @@ function SupportPage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [assigneeRefreshVersion]);
 
   useEffect(() => {
     setAssignmentSelection('');
@@ -103,12 +93,13 @@ function SupportPage() {
 
   async function handleStatusChange(ticketId: string, status: SupportStatus) {
     setPendingUpdate(ticketId);
+    setError(null);
     try {
       const updated = await updateSupportTicket(ticketId, { status });
       setTickets((current) => current.map((item) => item.id === ticketId ? updated : item));
       setSelectedTicket((current) => current && current.id === ticketId ? updated : current);
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'Unable to update the ticket status.');
+      setError(presentAdminError(requestError, 'The ticket status could not be updated. Try again.'));
     } finally {
       setPendingUpdate(null);
     }
@@ -116,12 +107,13 @@ function SupportPage() {
 
   async function handlePriorityChange(ticketId: string, priority: SupportPriority) {
     setPendingUpdate(ticketId);
+    setError(null);
     try {
       const updated = await updateSupportTicket(ticketId, { priority });
       setTickets((current) => current.map((item) => item.id === ticketId ? updated : item));
       setSelectedTicket((current) => current && current.id === ticketId ? updated : current);
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'Unable to update the ticket priority.');
+      setError(presentAdminError(requestError, 'The ticket priority could not be updated. Try again.'));
     } finally {
       setPendingUpdate(null);
     }
@@ -138,7 +130,7 @@ function SupportPage() {
       setSelectedTicket((current) => current?.id === ticketId ? updated : current);
       setAssignmentSelection('');
     } catch (requestError) {
-      setAssigneeError(requestError instanceof Error ? requestError.message : 'Unable to update the ticket assignment.');
+      setAssigneeError(presentAdminError(requestError, 'The ticket assignment could not be updated. Try again.'));
     } finally {
       setAssignmentUpdating(false);
     }
@@ -147,6 +139,7 @@ function SupportPage() {
   async function handleReplySubmit() {
     if (!selectedTicket || !replyDraft.trim()) return;
     setReplying(true);
+    setError(null);
     try {
       const updated = await replyToSupportTicket(selectedTicket.id, { content: replyDraft.trim(), is_internal: replyMode === 'internal' });
       setReplyDraft('');
@@ -154,20 +147,22 @@ function SupportPage() {
       setTickets((current) => current.map((item) => item.id === selectedTicket.id ? updated : item));
       setSelectedTicket(updated);
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'Unable to send the reply.');
+      setError(presentAdminError(requestError, 'The reply could not be sent. Check the conversation and try again.'));
     } finally {
       setReplying(false);
     }
   }
 
   return (
-    <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 20 }}>
-        <h1 className="page-heading" style={{ margin: 0 }}>Customer Support</h1>
-      </div>
+    <main className="admin-page support-page">
+      <AdminPageHeader
+        title="Customer Support"
+        description="Review customer requests, coordinate assignments, and respond to support conversations."
+        actions={<button type="button" onClick={() => setRefreshVersion((version) => version + 1)} disabled={loading}>Refresh</button>}
+      />
 
       <section className="panel" aria-label="Support filters">
-        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'end' }}>
+        <div className="support-filters">
           <label>
             Search
             <input
@@ -201,23 +196,27 @@ function SupportPage() {
       </section>
 
       {error && (
-        <div className="panel" role="alert" style={{ color: '#b91c1c' }}>
-          <strong>Support data could not be loaded.</strong>
-          <p style={{ margin: '8px 0 0' }}>{error}</p>
-        </div>
+        <AdminFeedback
+          kind="error"
+          title="Support operation needs attention"
+          message={error.message}
+          diagnostic={error.diagnostic}
+          onRetry={() => setRefreshVersion((version) => version + 1)}
+        />
       )}
 
       {loading ? (
-        <p role="status" aria-live="polite">Loading support tickets…</p>
+        <AdminLoadingState label="Loading support tickets…" />
       ) : tickets.length === 0 ? (
-        <div className="panel">
-          <p>No support tickets match the current filters.</p>
+        <div className="panel admin-empty-state">
+          <h2>No support tickets match the current filters.</h2>
+          <p>No tickets match the current filters. Adjust the filters or check again later.</p>
         </div>
       ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: 20 }}>
+        <div className="support-ticket-layout">
           <section className="panel">
             <h2 className="section-title">Tickets</h2>
-            <div style={{ overflowX: 'auto' }}>
+            <div className="admin-table-scroll">
               <table className="table">
                 <thead>
                   <tr>
@@ -230,16 +229,16 @@ function SupportPage() {
                 </thead>
                 <tbody>
                   {tickets.map((ticket) => (
-                    <tr key={ticket.id} onClick={() => setSelectedTicket(ticket)} style={{ cursor: 'pointer', background: selectedTicket?.id === ticket.id ? '#f3f4f6' : undefined }}>
+                    <tr key={ticket.id} className={selectedTicket?.id === ticket.id ? 'support-selected-ticket' : undefined} onClick={() => setSelectedTicket(ticket)}>
                       <td>{ticket.subject}</td>
                       <td>{ticket.user_name}</td>
                       <td>
-                        <span style={{ ...priorityColors[ticket.priority], borderRadius: 999, padding: '4px 8px', fontSize: 12, display: 'inline-block' }}>
+                        <span className={`support-badge support-priority-${ticket.priority}`}>
                           {ticket.priority}
                         </span>
                       </td>
                       <td>
-                        <span style={{ ...statusColors[ticket.status], borderRadius: 999, padding: '4px 8px', fontSize: 12, display: 'inline-block' }}>
+                        <span className={`support-badge support-status-${ticket.status}`}>
                           {ticket.status.replace('_', ' ')}
                         </span>
                       </td>
@@ -250,7 +249,7 @@ function SupportPage() {
               </table>
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 12 }}>
+            <div className="support-pagination">
               <button type="button" disabled={filters.page <= 1} onClick={() => setFilters((current) => ({ ...current, page: Math.max(1, current.page - 1) }))}>Previous</button>
               <span>Page {filters.page} of {totalPages}</span>
               <button type="button" disabled={filters.page >= totalPages} onClick={() => setFilters((current) => ({ ...current, page: current.page + 1 }))}>Next</button>
@@ -261,14 +260,14 @@ function SupportPage() {
             {selectedTicket ? (
               <>
                 <h2 className="section-title">{selectedTicket.subject}</h2>
-                <p style={{ color: '#4b5563' }}>{selectedTicket.user_name} • {selectedTicket.category}</p>
+                <p className="admin-secondary-text">{selectedTicket.user_name} · {selectedTicket.category}</p>
                 <p><strong>Summary:</strong> {selectedSummary}</p>
-                <div style={{ margin: '12px 0', padding: 10, borderRadius: 8, background: '#eef2ff' }}>
+                <div className="support-initial-message">
                   <strong>Initial customer message</strong>
-                  <div style={{ whiteSpace: 'pre-wrap', marginTop: 6 }}>{selectedTicket.initial_message}</div>
+                  <div>{selectedTicket.initial_message}</div>
                 </div>
 
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, margin: '12px 0' }}>
+                <div className="support-ticket-controls">
                   <select value={selectedTicket.status} onChange={(event) => handleStatusChange(selectedTicket.id, event.target.value as SupportStatus)} disabled={pendingUpdate === selectedTicket.id}>
                     <option value="open">Open</option>
                     <option value="in_progress">In progress</option>
@@ -284,9 +283,16 @@ function SupportPage() {
                   </select>
                 </div>
 
-                <section aria-label="Ticket assignment" style={{ borderTop: '1px solid #e5e7eb', marginTop: 12, paddingTop: 12 }}>
+                <section aria-label="Ticket assignment" className="support-detail-section">
                   <p><strong>Current assignee:</strong> {selectedTicket.assignee_name ?? 'Unassigned'}</p>
-                  {assigneeError && <p role="alert" style={{ color: '#b91c1c' }}>{assigneeError}</p>}
+                  {assigneeError && (
+                    <AdminFeedback
+                      kind="error"
+                      message={assigneeError.message}
+                      diagnostic={assigneeError.diagnostic}
+                      onRetry={() => setAssigneeRefreshVersion((version) => version + 1)}
+                    />
+                  )}
                   {assigneesLoading ? (
                     <p role="status" aria-live="polite">Loading eligible administrators…</p>
                   ) : (
@@ -306,7 +312,7 @@ function SupportPage() {
                       {assignees.length === 0 && !assigneeError && (
                         <p>No eligible active administrators are available.</p>
                       )}
-                      <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                      <div className="support-assignment-actions">
                         <button
                           type="button"
                           onClick={() => void saveAssignment(assignmentSelection)}
@@ -331,33 +337,27 @@ function SupportPage() {
                   )}
                 </section>
 
-                <div style={{ borderTop: '1px solid #e5e7eb', marginTop: 12, paddingTop: 12 }}>
+                <div className="support-detail-section support-messages">
                   {selectedTicket.messages.map((message) => (
                     <div
                       key={message.id}
-                      style={{
-                        marginBottom: 12,
-                        padding: 10,
-                        borderRadius: 8,
-                        background: message.is_internal ? '#fef3c7' : (message.sender_type === 'admin' ? '#f9fafb' : '#eef2ff'),
-                        border: message.is_internal ? '1px solid #f59e0b' : '1px solid transparent',
-                      }}
+                      className={`support-message${message.is_internal ? ' is-internal' : message.sender_type === 'admin' ? ' is-admin' : ''}`}
                     >
-                      <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4, display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                      <div className="support-message-heading">
                         <span>{message.sender_name}</span>
-                        <span style={{ color: message.is_internal ? '#92400e' : '#374151', fontWeight: 600 }}>
+                        <span>
                           {message.is_internal ? 'Internal note' : message.sender_type === 'admin' ? 'Support reply' : 'Customer message'}
                         </span>
                       </div>
-                      <div style={{ fontSize: 11, color: '#6b7280', marginBottom: 6 }}>{new Date(message.created_at).toLocaleString()}</div>
-                      <div style={{ whiteSpace: 'pre-wrap', fontSize: 14 }}>{message.content}</div>
+                      <div className="support-message-date">{new Date(message.created_at).toLocaleString()}</div>
+                      <div className="support-message-content">{message.content}</div>
                     </div>
                   ))}
                 </div>
 
-                <div style={{ borderTop: '1px solid #e5e7eb', marginTop: 16, paddingTop: 12 }}>
-                  <h3 className="section-title" style={{ marginTop: 0 }}>Send a reply</h3>
-                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
+                <div className="support-detail-section">
+                  <h3 className="section-title support-reply-title">Send a reply</h3>
+                  <div className="support-reply-mode">
                     <label htmlFor="reply-mode">Message type</label>
                     <select id="reply-mode" value={replyMode} onChange={(event) => setReplyMode(event.target.value as 'customer' | 'internal')}>
                       <option value="customer">Customer-visible reply</option>
@@ -369,9 +369,9 @@ function SupportPage() {
                     onChange={(event) => setReplyDraft(event.target.value)}
                     rows={4}
                     placeholder={replyMode === 'customer' ? 'Write a customer-visible reply…' : 'Write an internal admin note…'}
-                    style={{ width: '100%', resize: 'vertical' }}
+                    className="support-reply-input"
                   />
-                  <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 8 }}>
+                  <div className="support-reply-actions">
                     <button type="button" onClick={handleReplySubmit} disabled={replying || !replyDraft.trim()}>
                       {replying ? 'Sending…' : replyMode === 'customer' ? 'Send reply' : 'Save internal note'}
                     </button>
@@ -384,7 +384,7 @@ function SupportPage() {
           </aside>
         </div>
       )}
-    </div>
+    </main>
   );
 }
 

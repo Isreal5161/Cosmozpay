@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import Modal from '../components/Modal';
 import Toast from '../components/Toast';
+import AdminPageHeader from '../components/AdminPageHeader';
 import {
   fetchAdminTransactionDetails,
   fetchAdminTransactions,
@@ -163,15 +164,11 @@ function TransactionsPage() {
 
   return (
     <div className="transactions-page">
-      <header className="transactions-heading">
-        <div>
-          <h1 className="page-heading">Transaction Management</h1>
-          <p className="transactions-subtitle">Read-only activity history from transaction and wallet ledger records.</p>
-        </div>
-        <button type="button" className="wallet-button" onClick={refresh} disabled={loading}>
-          Refresh
-        </button>
-      </header>
+      <AdminPageHeader
+        title="Transaction Management"
+        description="Read-only activity history from transaction and wallet ledger records."
+        actions={<button type="button" className="wallet-button" onClick={refresh} disabled={loading}>Refresh</button>}
+      />
 
       <div className="transactions-tabs" role="tablist" aria-label="Financial activity source">
         <button

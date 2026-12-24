@@ -106,7 +106,21 @@ describe('Admin Provider Operations experience', () => {
     expect(await screen.findByText('Setup needed')).toBeTruthy();
     expect(screen.getByText('Runtime endpoint')).toBeTruthy();
     expect(screen.getByText('Set up secrets in the approved environment')).toBeTruthy();
+    expect(screen.getByText(/does not verify provider authentication or live connectivity/)).toBeTruthy();
     expect(screen.queryByLabelText(/password|token|secret|api key/i)).toBeNull();
+  });
+
+  it('presents known provider setup failures clearly and retains safe diagnostics separately', async () => {
+    fetchProviderSetup.mockRejectedValue(new Error('configured provider record was not found'));
+    renderPage();
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('This provider has not been configured yet.');
+    const diagnostic = screen.getByText('Diagnostic details');
+    expect(diagnostic.closest('details')?.open).toBe(false);
+    fireEvent.click(diagnostic);
+    expect(diagnostic.closest('details')?.open).toBe(true);
+    expect(alert.textContent).toContain('configured provider record was not found');
   });
 
   it('renders unregistered provider setup without inventing identity fields', async () => {
@@ -217,7 +231,7 @@ describe('Admin Provider Operations experience', () => {
     fireEvent.change(screen.getByLabelText('Customer product'), { target: { value: product.id } });
     expect(await screen.findByText(/Estimated · not verified/)).toBeTruthy();
     expect(screen.getByText(/Catalogue values are provider-listed prices, not provider costs/)).toBeTruthy();
-    expect(screen.getByText(/independent evidence-review workflow exists/)).toBeTruthy();
+    expect(screen.getByText(/This form records admin-configured estimates only/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Add cost evidence' }));
     const form = screen.getByText(/Evidence class:/).closest('form');
     if (!form) throw new Error('Evidence form not found');
@@ -250,7 +264,7 @@ describe('Admin Provider Operations experience', () => {
     fireEvent.change(screen.getByLabelText('Customer product'), { target: { value: product.id } });
     const costLabel = await screen.findByText('Provider cost evidence');
     expect(costLabel.parentElement?.querySelector('strong')?.textContent).toBe('Unavailable');
-    expect(screen.getByText('UNAVAILABLE · No source reference')).toBeTruthy();
+    expect(screen.getByText('Unavailable · No source reference')).toBeTruthy();
     expect(screen.getByText('Not provided')).toBeTruthy();
     expect(screen.queryByText(/VERIFIED_ACTUAL|VERIFIED_CONTRACTUAL/)).toBeNull();
   });
