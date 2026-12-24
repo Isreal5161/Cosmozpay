@@ -63,6 +63,50 @@ export interface ProviderCostAwaitingTransaction {
   created_at: string | null;
 }
 
+export interface ProviderCostEvidence {
+  id: string;
+  evidence_class: 'VERIFIED_ACTUAL' | 'VERIFIED_CONTRACTUAL';
+  provider_id: string;
+  provider_name: string;
+  provider_code: string;
+  transaction_id: string | null;
+  service_type: string;
+  network_identifier: string | null;
+  product_identifier: string | null;
+  currency: string;
+  cost_method: 'fixed_amount' | 'percentage_of_selling_amount';
+  cost_value: string;
+  evidence_source: string;
+  evidence_reference: string;
+  evidence_note: string;
+  effective_from: string;
+  effective_until: string | null;
+  status: 'pending_review' | 'verified' | 'rejected';
+  submitted_by: string;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  review_note: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProviderCostEvidenceInput {
+  evidence_class: 'VERIFIED_ACTUAL' | 'VERIFIED_CONTRACTUAL';
+  provider_id?: string;
+  transaction_reference?: string;
+  service_type?: string;
+  network_identifier?: string | null;
+  product_identifier?: string | null;
+  currency: string;
+  cost_method?: 'fixed_amount' | 'percentage_of_selling_amount';
+  cost_value: string;
+  evidence_source: string;
+  evidence_reference: string;
+  effective_from: string;
+  effective_until?: string | null;
+  evidence_note: string;
+}
+
 export interface ProviderCostPage<T> {
   items: T[];
   page: number;
@@ -184,6 +228,48 @@ function parseSnapshot(item: unknown): ProviderCostSnapshot {
     reason: nullableString(item, 'reason'),
     configuration_id: nullableString(item, 'configuration_id'),
     created_at: nullableString(item, 'created_at'),
+  };
+}
+
+function parseEvidence(item: unknown): ProviderCostEvidence {
+  if (!isRecord(item)) throw new Error('The server returned invalid provider cost evidence.');
+  const evidenceClass = string(item, 'evidence_class');
+  const status = string(item, 'status');
+  const costMethod = string(item, 'cost_method');
+  if (evidenceClass !== 'VERIFIED_ACTUAL' && evidenceClass !== 'VERIFIED_CONTRACTUAL') {
+    throw new Error('The server returned an unsupported provider cost evidence class.');
+  }
+  if (status !== 'pending_review' && status !== 'verified' && status !== 'rejected') {
+    throw new Error('The server returned an unsupported provider cost evidence status.');
+  }
+  if (costMethod !== 'fixed_amount' && costMethod !== 'percentage_of_selling_amount') {
+    throw new Error('The server returned an unsupported provider cost evidence method.');
+  }
+  return {
+    id: string(item, 'id'),
+    evidence_class: evidenceClass,
+    provider_id: string(item, 'provider_id'),
+    provider_name: string(item, 'provider_name'),
+    provider_code: string(item, 'provider_code'),
+    transaction_id: nullableString(item, 'transaction_id'),
+    service_type: string(item, 'service_type'),
+    network_identifier: nullableString(item, 'network_identifier'),
+    product_identifier: nullableString(item, 'product_identifier'),
+    currency: string(item, 'currency'),
+    cost_method: costMethod,
+    cost_value: string(item, 'cost_value'),
+    evidence_source: string(item, 'evidence_source'),
+    evidence_reference: string(item, 'evidence_reference'),
+    evidence_note: string(item, 'evidence_note'),
+    effective_from: string(item, 'effective_from'),
+    effective_until: nullableString(item, 'effective_until'),
+    status,
+    submitted_by: string(item, 'submitted_by'),
+    reviewed_by: nullableString(item, 'reviewed_by'),
+    reviewed_at: nullableString(item, 'reviewed_at'),
+    review_note: nullableString(item, 'review_note'),
+    created_at: string(item, 'created_at'),
+    updated_at: string(item, 'updated_at'),
   };
 }
 
@@ -322,6 +408,62 @@ export async function fetchProviderCostConfiguration(id: string): Promise<Provid
   ));
 }
 
+export async function fetchProviderCostEvidence(filters: {
+  page: number;
+  page_size: number;
+  evidence_class?: 'VERIFIED_ACTUAL' | 'VERIFIED_CONTRACTUAL';
+  evidence_status?: 'pending_review' | 'verified' | 'rejected';
+  provider_id?: string;
+  service_type?: string;
+}): Promise<ProviderCostPage<ProviderCostEvidence>> {
+  return parsePage(
+    await requestAdminApi(`/admin/provider-costs/evidence?${queryString(filters)}`),
+    parseEvidence,
+  );
+}
+
+export async function submitActualProviderCostEvidence(
+  payload: ProviderCostEvidenceInput & {
+    evidence_class: 'VERIFIED_ACTUAL';
+    transaction_reference: string;
+  },
+): Promise<ProviderCostEvidence> {
+  return parseEvidence(await requestAdminApi('/admin/provider-costs/evidence/actual', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  }));
+}
+
+export async function submitContractualProviderCostEvidence(
+  payload: ProviderCostEvidenceInput & {
+    evidence_class: 'VERIFIED_CONTRACTUAL';
+    provider_id: string;
+    service_type: string;
+    cost_method: 'fixed_amount' | 'percentage_of_selling_amount';
+  },
+): Promise<ProviderCostEvidence> {
+  return parseEvidence(await requestAdminApi('/admin/provider-costs/evidence/contractual', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  }));
+}
+
+export async function reviewProviderCostEvidence(
+  id: string,
+  payload: { decision: 'verify' | 'reject'; review_note: string },
+): Promise<ProviderCostEvidence> {
+  return parseEvidence(await requestAdminApi(
+    `/admin/provider-costs/evidence/${encodeURIComponent(id)}/review`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+  ));
+}
+
 export function parseProviderCostPage<T>(
   value: unknown,
   parseItem: (item: unknown) => T,
@@ -329,4 +471,4 @@ export function parseProviderCostPage<T>(
   return parsePage(value, parseItem);
 }
 
-export { parseAwaiting, parseConfiguration, parseSnapshot, requireRecord };
+export { parseAwaiting, parseConfiguration, parseEvidence, parseSnapshot, requireRecord };

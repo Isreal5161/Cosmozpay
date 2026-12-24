@@ -129,6 +129,10 @@ describe('Admin Provider Operations experience', () => {
   it('creates a provider identity without asking for credentials', async () => {
     renderPage();
     fireEvent.click(await screen.findByRole('button', { name: 'Add provider' }));
+    const environment = screen.getByLabelText('Environment') as HTMLSelectElement;
+    expect(environment.value).toBe('sandbox');
+    expect(within(environment).getByRole('option', { name: 'Live / Production' })).toBeTruthy();
+    fireEvent.change(environment, { target: { value: 'production' } });
     fireEvent.change(screen.getByLabelText('Provider code'), { target: { value: 'orbit-next' } });
     fireEvent.change(screen.getByLabelText('Provider name'), { target: { value: 'Orbit Next' } });
     fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'telecom' } });
@@ -137,7 +141,7 @@ describe('Admin Provider Operations experience', () => {
       code: 'orbit-next',
       name: 'Orbit Next',
       category: 'telecom',
-      environment: 'sandbox',
+      environment: 'production',
     }));
     expect(screen.queryByLabelText(/password|token|secret|api key/i)).toBeNull();
   });

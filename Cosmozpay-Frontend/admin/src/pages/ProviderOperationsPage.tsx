@@ -20,6 +20,7 @@ import {
   type DiscoveryPage,
   type ProviderComparison,
   type ProviderSetup,
+  type ProviderEnvironment,
 } from '../services/adminProviderOperations';
 
 const PAGE_SIZE = 20;
@@ -78,7 +79,13 @@ function ProviderOperationsPage() {
   const [familyFilter, setFamilyFilter] = useState('');
   const [discoveryPageNumber, setDiscoveryPageNumber] = useState(1);
   const [providerFormOpen, setProviderFormOpen] = useState(false);
-  const [providerDraft, setProviderDraft] = useState({
+  const [providerDraft, setProviderDraft] = useState<{
+    code: string;
+    name: string;
+    category: string;
+    description: string;
+    environment: ProviderEnvironment;
+  }>({
     code: '', name: '', category: '', description: '', environment: 'sandbox',
   });
   const [selectedDiscovery, setSelectedDiscovery] = useState<CatalogueDiscovery | null>(null);
@@ -185,7 +192,7 @@ function ProviderOperationsPage() {
         name: providerDraft.name.trim(),
         category: providerDraft.category.trim(),
         ...(providerDraft.description.trim() ? { description: providerDraft.description.trim() } : {}),
-        ...(providerDraft.environment.trim() ? { environment: providerDraft.environment.trim() } : {}),
+        environment: providerDraft.environment,
       };
       const created = await createProvider(payload);
       setMessage(`Provider ${created.name} (${created.code}) created. No credentials were submitted.`);
@@ -381,12 +388,22 @@ function ProviderOperationsPage() {
           {providerFormOpen && canEdit && (
             <form className="provider-operations-panel provider-operations-form" onSubmit={(event) => void submitProvider(event)}>
               <h3>Create provider identity</h3>
-              <p>Provider records contain identity and environment only. Configure credentials through approved runtime secret management.</p>
+              <p>Sandbox is the default. Live/production must be selected intentionally. This label does not switch adapter endpoints; URLs and credentials are configured per deployment.</p>
               <div className="provider-operations-form-grid">
                 <label>Provider code<input required value={providerDraft.code} onChange={(event) => setProviderDraft({ ...providerDraft, code: event.target.value })} /></label>
                 <label>Provider name<input required value={providerDraft.name} onChange={(event) => setProviderDraft({ ...providerDraft, name: event.target.value })} /></label>
                 <label>Category<input required value={providerDraft.category} onChange={(event) => setProviderDraft({ ...providerDraft, category: event.target.value })} /></label>
-                <label>Environment<input value={providerDraft.environment} onChange={(event) => setProviderDraft({ ...providerDraft, environment: event.target.value })} /></label>
+                <label>Environment
+                  <select value={providerDraft.environment} onChange={(event) => {
+                    const environment = event.target.value;
+                    if (environment === 'sandbox' || environment === 'production') {
+                      setProviderDraft({ ...providerDraft, environment });
+                    }
+                  }}>
+                    <option value="sandbox">Sandbox</option>
+                    <option value="production">Live / Production</option>
+                  </select>
+                </label>
                 <label className="provider-operations-wide">Description<input value={providerDraft.description} onChange={(event) => setProviderDraft({ ...providerDraft, description: event.target.value })} /></label>
               </div>
               <div className="provider-operations-actions">

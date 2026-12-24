@@ -1,5 +1,7 @@
 import { requestAdminApi } from './adminAuth';
 
+export type ProviderEnvironment = 'sandbox' | 'production';
+
 export interface ProviderSetup {
   id: string | null;
   code: string;
@@ -7,7 +9,7 @@ export interface ProviderSetup {
   category: string | null;
   status: string;
   is_active: boolean;
-  environment: string | null;
+  environment: ProviderEnvironment | null;
   supported_categories: string[];
   runtime_configuration_ready: boolean;
   missing_configuration: string[];
@@ -177,6 +179,10 @@ function stringArray(value: Record<string, unknown>, key: string, message: strin
 function parseProvider(item: unknown): ProviderSetup {
   const message = 'The server returned invalid provider setup data.';
   const data = record(item, message);
+  const environment = nullableString(data, 'environment', message);
+  if (environment !== null && environment !== 'sandbox' && environment !== 'production') {
+    throw new Error(message);
+  }
   return {
     id: nullableString(data, 'id', message),
     code: string(data, 'code', message),
@@ -184,7 +190,7 @@ function parseProvider(item: unknown): ProviderSetup {
     category: nullableString(data, 'category', message),
     status: string(data, 'status', message),
     is_active: boolean(data, 'is_active', message),
-    environment: nullableString(data, 'environment', message),
+    environment,
     supported_categories: stringArray(data, 'supported_categories', message),
     runtime_configuration_ready: boolean(data, 'runtime_configuration_ready', message),
     missing_configuration: stringArray(data, 'missing_configuration', message),
@@ -348,7 +354,7 @@ export async function createProvider(payload: {
   name: string;
   category: string;
   description?: string;
-  environment?: string;
+  environment?: ProviderEnvironment;
 }): Promise<ProviderIdentity> {
   return parseProviderIdentity(await sendJson('/admin/providers', payload));
 }

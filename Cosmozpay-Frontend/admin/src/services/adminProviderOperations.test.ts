@@ -131,6 +131,8 @@ describe('Admin provider operations API client', () => {
 
     request.mockResolvedValueOnce({ items: [{ ...provider, runtime_configuration_ready: 'yes' }] });
     await expect(fetchProviderSetup()).rejects.toThrow('The server returned invalid provider setup data.');
+    request.mockResolvedValueOnce({ items: [{ ...provider, environment: 'staging' }] });
+    await expect(fetchProviderSetup()).rejects.toThrow('The server returned invalid provider setup data.');
     request.mockResolvedValueOnce({ items: [], page: 1, page_size: '20', total: 0, total_pages: 0 });
     await expect(fetchDiscoveries({ page: 1, page_size: 20 })).rejects.toThrow(
       'The server returned invalid catalogue discovery pagination data.',
