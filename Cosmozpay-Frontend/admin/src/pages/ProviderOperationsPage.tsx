@@ -15,12 +15,15 @@ import {
   fetchDiscoveries,
   fetchProviderComparison,
   fetchProviderSetup,
+  initializeProviderIdentities,
   mapDiscovery,
   rejectDiscovery,
+  testProviderConnection,
   type CatalogueDiscovery,
   type DiscoveryPage,
   type ProviderComparison,
   type ProviderSetup,
+  type ServiceIntegrationSetup,
   type ProviderEnvironment,
 } from '../services/adminProviderOperations';
 
@@ -71,6 +74,7 @@ function ProviderOperationsPage() {
   const canEdit = canManage(admin?.role);
   const [section, setSection] = useState<'providers' | 'discoveries' | 'comparison'>('providers');
   const [providers, setProviders] = useState<ProviderSetup[]>([]);
+  const [serviceIntegrations, setServiceIntegrations] = useState<ServiceIntegrationSetup[]>([]);
   const [discoveryPage, setDiscoveryPage] = useState<DiscoveryPage | null>(null);
   const [families, setFamilies] = useState<ProductFamily[]>([]);
   const [products, setProducts] = useState<CustomerProduct[]>([]);
@@ -80,6 +84,8 @@ function ProviderOperationsPage() {
   const [familyFilter, setFamilyFilter] = useState('');
   const [discoveryPageNumber, setDiscoveryPageNumber] = useState(1);
   const [providerFormOpen, setProviderFormOpen] = useState(false);
+  const [initializingProviders, setInitializingProviders] = useState(false);
+  const [testingProvider, setTestingProvider] = useState<string | null>(null);
   const [providerDraft, setProviderDraft] = useState<{
     code: string;
     name: string;
@@ -127,9 +133,10 @@ function ProviderOperationsPage() {
   useEffect(() => {
     let active = true;
     setError(null);
-    fetchProviderSetup().then((providerRows) => {
+    fetchProviderSetup().then((setup) => {
       if (!active) return;
-      setProviders(providerRows);
+      setProviders(setup.providers);
+      setServiceIntegrations(setup.service_integrations);
     }).catch((cause: unknown) => {
       if (active) setError(presentAdminError(cause, 'Provider setup could not be loaded. Refresh and try again.'));
     }).finally(() => {
@@ -204,6 +211,40 @@ function ProviderOperationsPage() {
       setError(presentAdminError(cause, 'Provider could not be created. Review the details and try again.'));
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function initializeProviders() {
+    setInitializingProviders(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const result = await initializeProviderIdentities();
+      setMessage(
+        `${result.created.length} provider identities initialized; ${result.existing.length} already existed. All newly initialized providers remain inactive.`,
+      );
+      setReload((value) => value + 1);
+    } catch (cause) {
+      setError(presentAdminError(cause, 'Provider identities could not be initialized. Refresh and try again.'));
+    } finally {
+      setInitializingProviders(false);
+    }
+  }
+
+  async function testConnection(provider: ProviderSetup) {
+    if (!provider.id || testingProvider) return;
+    setTestingProvider(provider.code);
+    setError(null);
+    setMessage(null);
+    try {
+      const result = await testProviderConnection(provider.id);
+      setMessage(`${provider.name} non-transactional connection check verified at ${formatDate(result.verified_at)}.`);
+      setReload((value) => value + 1);
+    } catch (cause) {
+      setError(presentAdminError(cause, `${provider.name} connection test failed. Review the backend configuration and provider permissions.`));
+      setReload((value) => value + 1);
+    } finally {
+      setTestingProvider(null);
     }
   }
 
@@ -388,16 +429,21 @@ function ProviderOperationsPage() {
           <div className="provider-operations-section-heading">
             <div>
               <h2 id="provider-setup-title" className="section-title">Provider setup &amp; readiness</h2>
-              <p>Review runtime readiness and missing configuration. Credentials are never requested or displayed here.</p>
+              <p>Review service and catalogue capabilities, deployment-managed configuration, real connection checks, and recent synchronization.</p>
             </div>
-            {canEdit && <button className="provider-operations-primary" type="button" onClick={() => setProviderFormOpen((open) => !open)}>
-              {providerFormOpen ? 'Close form' : 'Add provider'}
-            </button>}
+            {canEdit && <div className="provider-operations-actions">
+              <button className="provider-operations-secondary" type="button" disabled={initializingProviders} onClick={() => void initializeProviders()}>
+                {initializingProviders ? 'Initializing…' : 'Initialize known providers'}
+              </button>
+              <button className="provider-operations-primary" type="button" onClick={() => setProviderFormOpen((open) => !open)}>
+                {providerFormOpen ? 'Close form' : 'Add provider'}
+              </button>
+            </div>}
           </div>
           {providerFormOpen && canEdit && (
             <form className="provider-operations-panel provider-operations-form" onSubmit={(event) => void submitProvider(event)}>
               <h3>Create provider identity</h3>
-              <p>Sandbox is the default. Live/production must be selected intentionally. This label does not switch adapter endpoints; URLs and credentials are configured per deployment.</p>
+              <p>Provider identities are separate from runtime credentials. API credentials and endpoints are deployment-managed; they are never stored or returned by this Admin interface.</p>
               <div className="provider-operations-form-grid">
                 <label>Provider code<input required value={providerDraft.code} onChange={(event) => setProviderDraft({ ...providerDraft, code: event.target.value })} /></label>
                 <label>Provider name<input required value={providerDraft.name} onChange={(event) => setProviderDraft({ ...providerDraft, name: event.target.value })} /></label>
@@ -434,11 +480,34 @@ function ProviderOperationsPage() {
                 <dl>
                   <div><dt>Environment</dt><dd>{provider.environment ? humanize(provider.environment) : 'Not set'}</dd></div>
                   <div><dt>Provider status</dt><dd>{humanize(provider.status)} · {provider.is_active ? 'Active' : 'Inactive'}</dd></div>
-                  <div><dt>Supported categories</dt><dd>{provider.supported_categories.length ? provider.supported_categories.join(', ') : 'None listed'}</dd></div>
+                  <div><dt>Service categories</dt><dd>{provider.supported_categories.length ? provider.supported_categories.join(', ') : 'No product-service categories'}</dd></div>
+                  <div><dt>Catalogue retrieval</dt><dd>{provider.catalogue_categories.length ? provider.catalogue_categories.join(', ') : 'Not implemented / contract unverified'}</dd></div>
+                  <div><dt>Connection status</dt><dd>{provider.connection_test_supported
+                    ? provider.health_status === 'healthy' ? 'Verified' : provider.health_status === 'unhealthy' ? 'Failed' : 'Not tested'
+                    : 'No verified safe test available'}</dd></div>
+                  <div><dt>Last connection check</dt><dd>{formatDate(provider.last_checked_at)}</dd></div>
+                  <div><dt>Last successful check</dt><dd>{formatDate(provider.last_successful_check_at)}</dd></div>
+                  <div><dt>Last failed check</dt><dd>{formatDate(provider.last_failed_check_at)}</dd></div>
+                  <div><dt>Last catalogue sync</dt><dd>{provider.last_catalogue_sync_at
+                    ? `${formatDate(provider.last_catalogue_sync_at)} · ${humanize(provider.last_catalogue_sync_status ?? 'unknown')}`
+                    : 'Not recorded'}</dd></div>
                 </dl>
                 <p className="provider-readiness-clarification">
-                  Configuration presence does not verify provider authentication or live connectivity.
+                  Configuration readiness does not verify authentication. Connection checks use non-transactional provider operations and never return account balances.
                 </p>
+                {canEdit && provider.connection_test_supported && (
+                  <div className="provider-operations-actions">
+                    <button
+                      className="provider-operations-secondary"
+                      type="button"
+                      disabled={!provider.id || !provider.runtime_configuration_ready || testingProvider !== null}
+                      onClick={() => void testConnection(provider)}
+                    >
+                      {testingProvider === provider.code ? 'Testing…' : 'Test connection'}
+                    </button>
+                    {!provider.runtime_configuration_ready && <small>Configure the required backend environment variables before testing.</small>}
+                  </div>
+                )}
                 {provider.missing_configuration.length > 0 && (
                   <div className="provider-readiness-notes"><strong>Missing configuration</strong><ul>{provider.missing_configuration.map((item) => <li key={item}>{item}</li>)}</ul></div>
                 )}
@@ -448,6 +517,56 @@ function ProviderOperationsPage() {
               </article>
             ))}
           </div>
+          <div className="provider-operations-section-heading">
+            <div>
+              <h2 className="section-title">Payment &amp; platform integrations</h2>
+              <p>
+                This is a configuration and implementation inventory only. It does not contact these services or verify credentials.
+              </p>
+            </div>
+          </div>
+          {serviceIntegrations.length === 0
+            ? <div className="provider-operations-empty">No additional service integrations were reported.</div>
+            : <div className="provider-operations-provider-grid">
+              {serviceIntegrations.map((integration) => {
+                const implemented = integration.implementation_status === 'implemented';
+                const statusLabel = !implemented
+                  ? 'Adapter unavailable'
+                  : integration.configuration_ready
+                    ? 'Configuration present · unverified'
+                    : 'Configuration needed';
+                return (
+                  <article className="provider-operations-panel provider-readiness-card" key={integration.code}>
+                    <div className="provider-readiness-card-top">
+                      <div><h3>{integration.name}</h3><span>{integration.area} · {integration.code}</span></div>
+                      <span className={`provider-operations-badge ${implemented && integration.configuration_ready ? 'ready' : 'needs-attention'}`}>
+                        {statusLabel}
+                      </span>
+                    </div>
+                    <dl>
+                      <div><dt>Implementation</dt><dd>{implemented ? 'Available in backend' : 'No concrete backend adapter'}</dd></div>
+                      <div><dt>Capabilities</dt><dd>{integration.capabilities.length ? integration.capabilities.join(', ') : 'No provider operations implemented'}</dd></div>
+                      {integration.unavailable_capabilities.length > 0 && (
+                        <div><dt>Unavailable</dt><dd>{integration.unavailable_capabilities.join(', ')}</dd></div>
+                      )}
+                      <div><dt>Connection status</dt><dd>{integration.connection_test_supported
+                        ? 'Test this integration from its provider setup card'
+                        : 'Not tested · no safe read-only check implemented'}</dd></div>
+                    </dl>
+                    {integration.missing_configuration.length > 0 && (
+                      <div className="provider-readiness-notes"><strong>Missing configuration</strong><ul>
+                        {integration.missing_configuration.map((item) => <li key={item}>{item}</li>)}
+                      </ul></div>
+                    )}
+                    {integration.configuration_notes.length > 0 && (
+                      <div className="provider-readiness-notes"><strong>Notes</strong><ul>
+                        {integration.configuration_notes.map((item, index) => <li key={`${integration.code}-note-${index}`}>{item}</li>)}
+                      </ul></div>
+                    )}
+                  </article>
+                );
+              })}
+            </div>}
         </section>
       )}
 

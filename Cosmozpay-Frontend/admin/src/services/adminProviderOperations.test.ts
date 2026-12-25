@@ -6,8 +6,10 @@ import {
   fetchDiscoveries,
   fetchProviderComparison,
   fetchProviderSetup,
+  initializeProviderIdentities,
   mapDiscovery,
   rejectDiscovery,
+  testProviderConnection,
 } from './adminProviderOperations';
 
 vi.mock('./adminAuth', () => ({ requestAdminApi: vi.fn() }));
@@ -22,9 +24,30 @@ const provider = {
   is_active: true,
   environment: 'sandbox',
   supported_categories: ['airtime', 'data'],
+  catalogue_categories: ['data'],
+  connection_test_supported: true,
+  health_status: null,
+  last_checked_at: null,
+  last_successful_check_at: null,
+  last_failed_check_at: null,
+  last_catalogue_sync_at: null,
+  last_catalogue_sync_status: null,
   runtime_configuration_ready: false,
   missing_configuration: ['Runtime endpoint'],
   configuration_notes: ['Sandbox credentials are managed outside this page.'],
+};
+
+const serviceIntegration = {
+  code: 'flutterwave',
+  name: 'Flutterwave',
+  area: 'Payments',
+  implementation_status: 'implemented',
+  configuration_ready: true,
+  missing_configuration: [],
+  capabilities: ['Payment initialization and verification'],
+  unavailable_capabilities: [],
+  connection_test_supported: true,
+  configuration_notes: ['Configuration presence does not verify authentication.'],
 };
 
 const discovery = {
@@ -75,8 +98,11 @@ describe('Admin provider operations API client', () => {
   beforeEach(() => request.mockReset());
 
   it('parses readiness and provider identities without exposing credentials', async () => {
-    request.mockResolvedValueOnce({ items: [provider] });
-    expect(await fetchProviderSetup()).toEqual([provider]);
+    request.mockResolvedValueOnce({ items: [provider], service_integrations: [serviceIntegration] });
+    expect(await fetchProviderSetup()).toEqual({
+      providers: [provider],
+      service_integrations: [serviceIntegration],
+    });
     request.mockResolvedValueOnce({ id: provider.id, code: provider.code, name: provider.name, api_key: 'ignored' });
     expect(await createProvider({ code: 'orbit', name: 'Orbit', category: 'telecom' })).toEqual({
       id: provider.id, code: provider.code, name: provider.name,
@@ -85,6 +111,42 @@ describe('Admin provider operations API client', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ code: 'orbit', name: 'Orbit', category: 'telecom' }),
+    });
+  });
+
+  it('initializes provider identities idempotently and parses real connection-test results', async () => {
+    request.mockResolvedValueOnce({
+      created: [{ id: provider.id, code: provider.code, name: provider.name }],
+      existing: [],
+    });
+    expect(await initializeProviderIdentities()).toEqual({
+      created: [{ id: provider.id, code: provider.code, name: provider.name }],
+      existing: [],
+    });
+    expect(request).toHaveBeenLastCalledWith('/admin/providers/initialize', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+
+    request.mockResolvedValueOnce({
+      provider_id: provider.id,
+      provider_code: provider.code,
+      status: 'verified',
+      verified_at: '2026-01-01T00:00:00Z',
+      check_type: 'smtp_starttls_noop',
+    });
+    expect(await testProviderConnection(provider.id)).toEqual({
+      provider_id: provider.id,
+      provider_code: provider.code,
+      status: 'verified',
+      verified_at: '2026-01-01T00:00:00Z',
+      check_type: 'smtp_starttls_noop',
+    });
+    expect(request).toHaveBeenLastCalledWith(`/admin/providers/${provider.id}/test-connection`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
     });
   });
 
@@ -97,8 +159,11 @@ describe('Admin provider operations API client', () => {
       status: 'not_configured',
       is_active: false,
     };
-    request.mockResolvedValueOnce({ items: [unregistered] });
-    expect(await fetchProviderSetup()).toEqual([unregistered]);
+    request.mockResolvedValueOnce({ items: [unregistered], service_integrations: [] });
+    expect(await fetchProviderSetup()).toEqual({
+      providers: [unregistered],
+      service_integrations: [],
+    });
   });
 
   it('uses discovery filters and rejects malformed readiness or discovery contracts', async () => {
@@ -133,6 +198,8 @@ describe('Admin provider operations API client', () => {
     await expect(fetchProviderSetup()).rejects.toThrow('The server returned invalid provider setup data.');
     request.mockResolvedValueOnce({ items: [{ ...provider, environment: 'staging' }] });
     await expect(fetchProviderSetup()).rejects.toThrow('The server returned invalid provider setup data.');
+    request.mockResolvedValueOnce({ items: [provider], service_integrations: [{ ...serviceIntegration, implementation_status: 'active' }] });
+    await expect(fetchProviderSetup()).rejects.toThrow('The server returned invalid service integration data.');
     request.mockResolvedValueOnce({ items: [], page: 1, page_size: '20', total: 0, total_pages: 0 });
     await expect(fetchDiscoveries({ page: 1, page_size: 20 })).rejects.toThrow(
       'The server returned invalid catalogue discovery pagination data.',

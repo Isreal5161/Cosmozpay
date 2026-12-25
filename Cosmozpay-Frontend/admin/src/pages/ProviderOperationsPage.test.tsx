@@ -14,8 +14,10 @@ vi.mock('../services/adminProviderOperations', () => ({
   fetchDiscoveries: vi.fn(),
   fetchProviderComparison: vi.fn(),
   fetchProviderSetup: vi.fn(),
+  initializeProviderIdentities: vi.fn(),
   mapDiscovery: vi.fn(),
   rejectDiscovery: vi.fn(),
+  testProviderConnection: vi.fn(),
 }));
 
 const auth = vi.mocked(useAdminAuth);
@@ -23,10 +25,12 @@ const fetchFamilies = vi.mocked(catalogue.fetchFamilies);
 const fetchProducts = vi.mocked(catalogue.fetchProducts);
 const createProvider = vi.mocked(operations.createProvider);
 const fetchProviderSetup = vi.mocked(operations.fetchProviderSetup);
+const initializeProviderIdentities = vi.mocked(operations.initializeProviderIdentities);
 const fetchDiscoveries = vi.mocked(operations.fetchDiscoveries);
 const mapDiscovery = vi.mocked(operations.mapDiscovery);
 const createProviderCostObservation = vi.mocked(operations.createProviderCostObservation);
 const fetchProviderComparison = vi.mocked(operations.fetchProviderComparison);
+const testProviderConnection = vi.mocked(operations.testProviderConnection);
 
 const family: catalogue.ProductFamily = {
   id: 'family-1', code: 'data', name: 'Data', description: null, is_active: true,
@@ -45,9 +49,26 @@ const providerId = 'provider-1';
 const provider: operations.ProviderSetup = {
   id: providerId, code: 'orbit', name: 'Orbit', category: 'telecom', status: 'configured',
   is_active: true, environment: 'sandbox', supported_categories: ['data'],
+  catalogue_categories: ['data'], connection_test_supported: false, health_status: null,
+  last_checked_at: null, last_successful_check_at: null, last_failed_check_at: null,
+  last_catalogue_sync_at: null, last_catalogue_sync_status: null,
   runtime_configuration_ready: false, missing_configuration: ['Runtime endpoint'],
   configuration_notes: ['Set up secrets in the approved environment'],
 };
+const serviceIntegrations: operations.ServiceIntegrationSetup[] = [
+  {
+    code: 'flutterwave', name: 'Flutterwave', area: 'Payments', implementation_status: 'implemented',
+    configuration_ready: true, missing_configuration: [], capabilities: ['Payment initialization and verification'],
+    unavailable_capabilities: [], connection_test_supported: true,
+    configuration_notes: ['Configuration presence does not verify authentication.'],
+  },
+  {
+    code: 'termii', name: 'Termii', area: 'SMS', implementation_status: 'unavailable',
+    configuration_ready: true, missing_configuration: [], capabilities: [],
+    unavailable_capabilities: ['SMS delivery'], connection_test_supported: false,
+    configuration_notes: ['No concrete provider adapter is wired into the backend.'],
+  },
+];
 const discovery: operations.CatalogueDiscovery = {
   id: 'discovery-1', provider_id: providerId, provider_code: provider.code, provider_name: provider.name,
   family_id: family.id, family_code: family.code, provider_package_identifier: 'pkg-1',
@@ -90,11 +111,19 @@ function renderPage() {
 describe('Admin Provider Operations experience', () => {
   beforeEach(() => {
     setAuth();
-    fetchProviderSetup.mockReset().mockResolvedValue([provider]);
+    fetchProviderSetup.mockReset().mockResolvedValue({ providers: [provider], service_integrations: serviceIntegrations });
     fetchDiscoveries.mockReset().mockResolvedValue({ ...page([discovery]), total_pages: 1 });
     fetchFamilies.mockReset().mockResolvedValue(page([family]));
     fetchProducts.mockReset().mockResolvedValue(page([product]));
     createProvider.mockReset().mockResolvedValue({ id: providerId, code: provider.code, name: provider.name });
+    initializeProviderIdentities.mockReset().mockResolvedValue({ created: [], existing: [] });
+    testProviderConnection.mockReset().mockResolvedValue({
+      provider_id: providerId,
+      provider_code: provider.code,
+      status: 'verified',
+      verified_at: '2026-01-01T00:00:00Z',
+      check_type: 'non_transactional_authentication_and_api_access',
+    });
     mapDiscovery.mockReset().mockResolvedValue(undefined);
     fetchProviderComparison.mockReset().mockResolvedValue(comparison);
     createProviderCostObservation.mockReset().mockResolvedValue(undefined);
@@ -106,8 +135,44 @@ describe('Admin Provider Operations experience', () => {
     expect(await screen.findByText('Setup needed')).toBeTruthy();
     expect(screen.getByText('Runtime endpoint')).toBeTruthy();
     expect(screen.getByText('Set up secrets in the approved environment')).toBeTruthy();
-    expect(screen.getByText(/does not verify provider authentication or live connectivity/)).toBeTruthy();
+    expect(screen.getAllByText(/does not verify authentication/)).toHaveLength(2);
     expect(screen.queryByLabelText(/password|token|secret|api key/i)).toBeNull();
+  });
+
+  it('distinguishes configured integrations from implemented adapters and does not claim connection checks', async () => {
+    renderPage();
+    expect(await screen.findByText('Payment & platform integrations')).toBeTruthy();
+    expect(screen.getByText('Configuration present · unverified')).toBeTruthy();
+    expect(screen.getByText('Adapter unavailable')).toBeTruthy();
+    expect(screen.getByText('No concrete backend adapter')).toBeTruthy();
+    expect(screen.getByText('Test this integration from its provider setup card')).toBeTruthy();
+    expect(screen.getByText('Not tested · no safe read-only check implemented')).toBeTruthy();
+  });
+
+  it('initializes missing provider identities without activating them', async () => {
+    initializeProviderIdentities.mockResolvedValueOnce({
+      created: [{ id: providerId, code: provider.code, name: provider.name }],
+      existing: [],
+    });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Initialize known providers' }));
+    await waitFor(() => expect(initializeProviderIdentities).toHaveBeenCalledOnce());
+    expect(await screen.findByText(/1 provider identities initialized; 0 already existed/)).toBeTruthy();
+  });
+
+  it('tests connections only when runtime configuration and a safe probe are available', async () => {
+    fetchProviderSetup.mockResolvedValueOnce({
+      providers: [{
+        ...provider,
+        connection_test_supported: true,
+        runtime_configuration_ready: true,
+      }],
+      service_integrations: serviceIntegrations,
+    });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Test connection' }));
+    await waitFor(() => expect(testProviderConnection).toHaveBeenCalledWith(providerId));
+    expect(await screen.findByText(/non-transactional connection check verified/)).toBeTruthy();
   });
 
   it('presents known provider setup failures clearly and retains safe diagnostics separately', async () => {
@@ -124,14 +189,17 @@ describe('Admin Provider Operations experience', () => {
   });
 
   it('renders unregistered provider setup without inventing identity fields', async () => {
-    fetchProviderSetup.mockResolvedValue([{
-      ...provider,
-      id: null,
-      category: null,
-      environment: null,
-      status: 'not_configured',
-      is_active: false,
-    }]);
+    fetchProviderSetup.mockResolvedValue({
+      providers: [{
+        ...provider,
+        id: null,
+        category: null,
+        environment: null,
+        status: 'not_configured',
+        is_active: false,
+      }],
+      service_integrations: serviceIntegrations,
+    });
     renderPage();
     expect(await screen.findByText('orbit · Category not assigned')).toBeTruthy();
     expect(screen.getByText('Not set')).toBeTruthy();
@@ -274,6 +342,7 @@ describe('Admin Provider Operations experience', () => {
     renderPage();
     expect(await screen.findByText('Read-only access')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Add provider' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Initialize known providers' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /Discovery review/ }));
     expect(await screen.findByText('pkg-1')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Map' })).toBeNull();

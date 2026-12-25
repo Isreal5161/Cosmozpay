@@ -11,9 +11,43 @@ export interface ProviderSetup {
   is_active: boolean;
   environment: ProviderEnvironment | null;
   supported_categories: string[];
+  catalogue_categories: string[];
+  connection_test_supported: boolean;
+  health_status: string | null;
+  last_checked_at: string | null;
+  last_successful_check_at: string | null;
+  last_failed_check_at: string | null;
+  last_catalogue_sync_at: string | null;
+  last_catalogue_sync_status: string | null;
   runtime_configuration_ready: boolean;
   missing_configuration: string[];
   configuration_notes: string[];
+}
+
+export interface ServiceIntegrationSetup {
+  code: string;
+  name: string;
+  area: string;
+  implementation_status: 'implemented' | 'partial' | 'unavailable';
+  configuration_ready: boolean;
+  missing_configuration: string[];
+  capabilities: string[];
+  unavailable_capabilities: string[];
+  connection_test_supported: boolean;
+  configuration_notes: string[];
+}
+
+export interface ProviderSetupResponse {
+  providers: ProviderSetup[];
+  service_integrations: ServiceIntegrationSetup[];
+}
+
+export interface ProviderConnectionResult {
+  provider_id: string;
+  provider_code: string;
+  status: 'verified';
+  verified_at: string;
+  check_type: string;
 }
 
 export interface ProviderIdentity {
@@ -192,8 +226,37 @@ function parseProvider(item: unknown): ProviderSetup {
     is_active: boolean(data, 'is_active', message),
     environment,
     supported_categories: stringArray(data, 'supported_categories', message),
+    catalogue_categories: stringArray(data, 'catalogue_categories', message),
+    connection_test_supported: boolean(data, 'connection_test_supported', message),
+    health_status: nullableString(data, 'health_status', message),
+    last_checked_at: nullableString(data, 'last_checked_at', message),
+    last_successful_check_at: nullableString(data, 'last_successful_check_at', message),
+    last_failed_check_at: nullableString(data, 'last_failed_check_at', message),
+    last_catalogue_sync_at: nullableString(data, 'last_catalogue_sync_at', message),
+    last_catalogue_sync_status: nullableString(data, 'last_catalogue_sync_status', message),
     runtime_configuration_ready: boolean(data, 'runtime_configuration_ready', message),
     missing_configuration: stringArray(data, 'missing_configuration', message),
+    configuration_notes: stringArray(data, 'configuration_notes', message),
+  };
+}
+
+function parseServiceIntegration(item: unknown): ServiceIntegrationSetup {
+  const message = 'The server returned invalid service integration data.';
+  const data = record(item, message);
+  const implementationStatus = string(data, 'implementation_status', message);
+  if (implementationStatus !== 'implemented'
+    && implementationStatus !== 'partial'
+    && implementationStatus !== 'unavailable') throw new Error(message);
+  return {
+    code: string(data, 'code', message),
+    name: string(data, 'name', message),
+    area: string(data, 'area', message),
+    implementation_status: implementationStatus,
+    configuration_ready: boolean(data, 'configuration_ready', message),
+    missing_configuration: stringArray(data, 'missing_configuration', message),
+    capabilities: stringArray(data, 'capabilities', message),
+    unavailable_capabilities: stringArray(data, 'unavailable_capabilities', message),
+    connection_test_supported: boolean(data, 'connection_test_supported', message),
     configuration_notes: stringArray(data, 'configuration_notes', message),
   };
 }
@@ -343,10 +406,16 @@ function sendJson(path: string, payload: unknown): Promise<unknown> {
   });
 }
 
-export async function fetchProviderSetup(): Promise<ProviderSetup[]> {
+export async function fetchProviderSetup(): Promise<ProviderSetupResponse> {
   const data = record(await requestAdminApi('/admin/providers/setup'), 'The server returned invalid provider setup data.');
-  if (!Array.isArray(data.items)) throw new Error('The server returned invalid provider setup data.');
-  return data.items.map(parseProvider);
+  if (!Array.isArray(data.items)
+    || (data.service_integrations !== undefined && !Array.isArray(data.service_integrations))) {
+    throw new Error('The server returned invalid provider setup data.');
+  }
+  return {
+    providers: data.items.map(parseProvider),
+    service_integrations: (data.service_integrations ?? []).map(parseServiceIntegration),
+  };
 }
 
 export async function createProvider(payload: {
@@ -357,6 +426,36 @@ export async function createProvider(payload: {
   environment?: ProviderEnvironment;
 }): Promise<ProviderIdentity> {
   return parseProviderIdentity(await sendJson('/admin/providers', payload));
+}
+
+export async function initializeProviderIdentities(): Promise<{
+  created: ProviderIdentity[];
+  existing: ProviderIdentity[];
+}> {
+  const data = record(await sendJson('/admin/providers/initialize', {}), 'The server returned invalid provider initialization data.');
+  if (!Array.isArray(data.created) || !Array.isArray(data.existing)) {
+    throw new Error('The server returned invalid provider initialization data.');
+  }
+  return {
+    created: data.created.map(parseProviderIdentity),
+    existing: data.existing.map(parseProviderIdentity),
+  };
+}
+
+export async function testProviderConnection(providerId: string): Promise<ProviderConnectionResult> {
+  const data = record(
+    await sendJson(`/admin/providers/${encodeURIComponent(providerId)}/test-connection`, {}),
+    'The server returned invalid provider connection-test data.',
+  );
+  const status = string(data, 'status', 'The server returned invalid provider connection-test data.');
+  if (status !== 'verified') throw new Error('The server returned an unsupported provider connection-test status.');
+  return {
+    provider_id: string(data, 'provider_id', 'The server returned invalid provider connection-test data.'),
+    provider_code: string(data, 'provider_code', 'The server returned invalid provider connection-test data.'),
+    status,
+    verified_at: string(data, 'verified_at', 'The server returned invalid provider connection-test data.'),
+    check_type: string(data, 'check_type', 'The server returned invalid provider connection-test data.'),
+  };
 }
 
 export async function fetchDiscoveries(filters: {
