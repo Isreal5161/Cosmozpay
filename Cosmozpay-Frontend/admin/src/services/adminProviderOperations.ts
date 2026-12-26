@@ -20,6 +20,12 @@ export interface ProviderSetup {
   last_catalogue_sync_at: string | null;
   last_catalogue_sync_status: string | null;
   runtime_configuration_ready: boolean;
+  production_endpoint_validated: boolean;
+  production_readiness_ready: boolean;
+  catalogue_retrieval_ready: boolean;
+  partner_approval_required: boolean;
+  sandbox_fallback_blocked: boolean;
+  unsupported_integration: boolean;
   missing_configuration: string[];
   configuration_notes: string[];
 }
@@ -197,6 +203,10 @@ function boolean(value: Record<string, unknown>, key: string, message: string): 
   return value[key];
 }
 
+function optionalBoolean(value: Record<string, unknown>, key: string): boolean {
+  return typeof value[key] === 'boolean' ? value[key] : false;
+}
+
 function integer(value: Record<string, unknown>, key: string, message: string): number {
   if (typeof value[key] !== 'number' || !Number.isInteger(value[key])) throw new Error(message);
   return value[key];
@@ -235,6 +245,12 @@ function parseProvider(item: unknown): ProviderSetup {
     last_catalogue_sync_at: nullableString(data, 'last_catalogue_sync_at', message),
     last_catalogue_sync_status: nullableString(data, 'last_catalogue_sync_status', message),
     runtime_configuration_ready: boolean(data, 'runtime_configuration_ready', message),
+    production_endpoint_validated: optionalBoolean(data, 'production_endpoint_validated'),
+    production_readiness_ready: optionalBoolean(data, 'production_readiness_ready'),
+    catalogue_retrieval_ready: optionalBoolean(data, 'catalogue_retrieval_ready'),
+    partner_approval_required: optionalBoolean(data, 'partner_approval_required'),
+    sandbox_fallback_blocked: optionalBoolean(data, 'sandbox_fallback_blocked'),
+    unsupported_integration: optionalBoolean(data, 'unsupported_integration'),
     missing_configuration: stringArray(data, 'missing_configuration', message),
     configuration_notes: stringArray(data, 'configuration_notes', message),
   };
@@ -426,6 +442,20 @@ export async function createProvider(payload: {
   environment?: ProviderEnvironment;
 }): Promise<ProviderIdentity> {
   return parseProviderIdentity(await sendJson('/admin/providers', payload));
+}
+
+export async function configureProviderEnvironment(
+  providerId: string,
+  environment: ProviderEnvironment,
+): Promise<ProviderSetup> {
+  const response = record(await sendJson(
+    `/admin/providers/${encodeURIComponent(providerId)}/configure`,
+    { action: 'update', config: { environment } },
+  ), 'The server returned invalid provider configuration data.');
+  if (!response.data || typeof response.data !== 'object') {
+    throw new Error('The server returned invalid provider configuration data.');
+  }
+  return parseProvider(response.data);
 }
 
 export async function initializeProviderIdentities(): Promise<{

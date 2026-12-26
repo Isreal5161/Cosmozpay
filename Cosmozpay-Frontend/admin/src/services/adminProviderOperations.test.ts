@@ -33,6 +33,12 @@ const provider = {
   last_catalogue_sync_at: null,
   last_catalogue_sync_status: null,
   runtime_configuration_ready: false,
+  production_endpoint_validated: false,
+  production_readiness_ready: false,
+  catalogue_retrieval_ready: false,
+  partner_approval_required: false,
+  sandbox_fallback_blocked: false,
+  unsupported_integration: false,
   missing_configuration: ['Runtime endpoint'],
   configuration_notes: ['Sandbox credentials are managed outside this page.'],
 };

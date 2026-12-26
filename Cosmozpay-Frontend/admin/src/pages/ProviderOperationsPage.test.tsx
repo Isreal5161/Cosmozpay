@@ -10,6 +10,7 @@ vi.mock('../auth/AdminAuthContext', () => ({ useAdminAuth: vi.fn() }));
 vi.mock('../services/adminCatalogue', () => ({ fetchFamilies: vi.fn(), fetchProducts: vi.fn() }));
 vi.mock('../services/adminProviderOperations', () => ({
   createProvider: vi.fn(),
+  configureProviderEnvironment: vi.fn(),
   createProviderCostObservation: vi.fn(),
   fetchDiscoveries: vi.fn(),
   fetchProviderComparison: vi.fn(),
@@ -24,6 +25,7 @@ const auth = vi.mocked(useAdminAuth);
 const fetchFamilies = vi.mocked(catalogue.fetchFamilies);
 const fetchProducts = vi.mocked(catalogue.fetchProducts);
 const createProvider = vi.mocked(operations.createProvider);
+const configureProviderEnvironment = vi.mocked(operations.configureProviderEnvironment);
 const fetchProviderSetup = vi.mocked(operations.fetchProviderSetup);
 const initializeProviderIdentities = vi.mocked(operations.initializeProviderIdentities);
 const fetchDiscoveries = vi.mocked(operations.fetchDiscoveries);
@@ -53,6 +55,12 @@ const provider: operations.ProviderSetup = {
   last_checked_at: null, last_successful_check_at: null, last_failed_check_at: null,
   last_catalogue_sync_at: null, last_catalogue_sync_status: null,
   runtime_configuration_ready: false, missing_configuration: ['Runtime endpoint'],
+  production_endpoint_validated: false,
+  production_readiness_ready: false,
+  catalogue_retrieval_ready: false,
+  partner_approval_required: false,
+  sandbox_fallback_blocked: true,
+  unsupported_integration: false,
   configuration_notes: ['Set up secrets in the approved environment'],
 };
 const serviceIntegrations: operations.ServiceIntegrationSetup[] = [
@@ -116,6 +124,7 @@ describe('Admin Provider Operations experience', () => {
     fetchFamilies.mockReset().mockResolvedValue(page([family]));
     fetchProducts.mockReset().mockResolvedValue(page([product]));
     createProvider.mockReset().mockResolvedValue({ id: providerId, code: provider.code, name: provider.name });
+    configureProviderEnvironment.mockReset().mockResolvedValue(provider);
     initializeProviderIdentities.mockReset().mockResolvedValue({ created: [], existing: [] });
     testProviderConnection.mockReset().mockResolvedValue({
       provider_id: providerId,
@@ -212,8 +221,8 @@ describe('Admin Provider Operations experience', () => {
     renderPage();
     fireEvent.click(await screen.findByRole('button', { name: 'Add provider' }));
     const environment = screen.getByLabelText('Environment') as HTMLSelectElement;
-    expect(environment.value).toBe('sandbox');
-    expect(within(environment).getByRole('option', { name: 'Live / Production' })).toBeTruthy();
+    expect(environment.value).toBe('production');
+    expect(within(environment).getByRole('option', { name: 'Production' })).toBeTruthy();
     fireEvent.change(environment, { target: { value: 'production' } });
     fireEvent.change(screen.getByLabelText('Provider code'), { target: { value: 'orbit-next' } });
     fireEvent.change(screen.getByLabelText('Provider name'), { target: { value: 'Orbit Next' } });

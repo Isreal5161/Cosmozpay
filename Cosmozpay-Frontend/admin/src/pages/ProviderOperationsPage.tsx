@@ -11,6 +11,7 @@ import {
 } from '../services/adminCatalogue';
 import {
   createProvider,
+  configureProviderEnvironment,
   createProviderCostObservation,
   fetchDiscoveries,
   fetchProviderComparison,
@@ -93,7 +94,7 @@ function ProviderOperationsPage() {
     description: string;
     environment: ProviderEnvironment;
   }>({
-    code: '', name: '', category: '', description: '', environment: 'sandbox',
+    code: '', name: '', category: '', description: '', environment: 'production',
   });
   const [selectedDiscovery, setSelectedDiscovery] = useState<CatalogueDiscovery | null>(null);
   const [mappingMode, setMappingMode] = useState<'existing' | 'new'>('existing');
@@ -204,7 +205,7 @@ function ProviderOperationsPage() {
       };
       const created = await createProvider(payload);
       setMessage(`Provider ${created.name} (${created.code}) created. No credentials were submitted.`);
-      setProviderDraft({ code: '', name: '', category: '', description: '', environment: 'sandbox' });
+      setProviderDraft({ code: '', name: '', category: '', description: '', environment: 'production' });
       setProviderFormOpen(false);
       setReload((value) => value + 1);
     } catch (cause) {
@@ -245,6 +246,19 @@ function ProviderOperationsPage() {
       setReload((value) => value + 1);
     } finally {
       setTestingProvider(null);
+    }
+  }
+
+  async function updateEnvironment(provider: ProviderSetup, environment: ProviderEnvironment) {
+    if (!provider.id || testingProvider) return;
+    setError(null);
+    setMessage(null);
+    try {
+      await configureProviderEnvironment(provider.id, environment);
+      setMessage(`${provider.name} environment updated to ${humanize(environment)}. Previous connection evidence was invalidated.`);
+      setReload((value) => value + 1);
+    } catch (cause) {
+      setError(presentAdminError(cause, `${provider.name} environment could not be updated.`));
     }
   }
 
@@ -455,8 +469,7 @@ function ProviderOperationsPage() {
                       setProviderDraft({ ...providerDraft, environment });
                     }
                   }}>
-                    <option value="sandbox">Sandbox</option>
-                    <option value="production">Live / Production</option>
+                    <option value="production">Production</option>
                   </select>
                 </label>
                 <label className="provider-operations-wide">Description<input value={providerDraft.description} onChange={(event) => setProviderDraft({ ...providerDraft, description: event.target.value })} /></label>
@@ -474,11 +487,33 @@ function ProviderOperationsPage() {
                 <div className="provider-readiness-card-top">
                   <div><h3>{provider.name}</h3><span>{provider.code} · {provider.category ?? 'Category not assigned'}</span></div>
                   <span className={`provider-operations-badge ${provider.runtime_configuration_ready ? 'ready' : 'needs-attention'}`}>
-                    {provider.runtime_configuration_ready ? 'Configuration present' : 'Setup needed'}
+                    {provider.unsupported_integration
+                      ? 'Unsupported / incomplete'
+                      : provider.production_readiness_ready
+                        ? 'Production ready'
+                        : provider.runtime_configuration_ready
+                          ? 'Configuration present · blocked'
+                          : 'Setup needed'}
                   </span>
                 </div>
                 <dl>
-                  <div><dt>Environment</dt><dd>{provider.environment ? humanize(provider.environment) : 'Not set'}</dd></div>
+                  <div><dt>Environment</dt><dd>
+                    {canEdit && provider.id ? (
+                      <select
+                        aria-label={`Environment for ${provider.name}`}
+                        value={provider.environment ?? 'production'}
+                        onChange={(event) => {
+                          const environment = event.target.value;
+                          if (environment === 'sandbox' || environment === 'production') {
+                            void updateEnvironment(provider, environment);
+                          }
+                        }}
+                      >
+                        <option value="sandbox">Sandbox</option>
+                        <option value="production">Production</option>
+                      </select>
+                    ) : provider.environment ? humanize(provider.environment) : 'Not set'}
+                  </dd></div>
                   <div><dt>Provider status</dt><dd>{humanize(provider.status)} · {provider.is_active ? 'Active' : 'Inactive'}</dd></div>
                   <div><dt>Service categories</dt><dd>{provider.supported_categories.length ? provider.supported_categories.join(', ') : 'No product-service categories'}</dd></div>
                   <div><dt>Catalogue retrieval</dt><dd>{provider.catalogue_categories.length ? provider.catalogue_categories.join(', ') : 'Not implemented / contract unverified'}</dd></div>
