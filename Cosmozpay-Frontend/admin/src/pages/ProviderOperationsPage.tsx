@@ -10,9 +10,11 @@ import {
   type ProductFamily,
 } from '../services/adminCatalogue';
 import {
+  activateProvider,
   createProvider,
   configureProviderEnvironment,
   createProviderCostObservation,
+  deactivateProvider,
   attestSogoPartnerApproval,
   fetchDiscoveries,
   fetchProviderComparison,
@@ -71,6 +73,30 @@ function humanize(value: string): string {
   return value.toLowerCase().replace(/_/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
+function providerActivationBlocker(provider: ProviderSetup): string | null {
+  if (provider.unsupported_integration) {
+    return 'This provider integration is unsupported or incomplete.';
+  }
+  if (!provider.activation_supported) {
+    return 'This provider does not implement an activatable backend operation.';
+  }
+  if (provider.environment !== 'production') {
+    return 'The provider must be configured for the production environment.';
+  }
+  if (!provider.runtime_configuration_ready) {
+    return provider.missing_configuration.length
+      ? `Runtime configuration is incomplete: ${provider.missing_configuration.join(', ')}.`
+      : 'Runtime configuration is incomplete.';
+  }
+  if (!provider.connection_evidence_current) {
+    return 'A successful, current connection check is required.';
+  }
+  if (!provider.production_readiness_ready) {
+    return 'Production readiness requirements are not currently satisfied.';
+  }
+  return null;
+}
+
 function ProviderOperationsPage() {
   const { admin } = useAdminAuth();
   const canEdit = canManage(admin?.role);
@@ -88,6 +114,7 @@ function ProviderOperationsPage() {
   const [providerFormOpen, setProviderFormOpen] = useState(false);
   const [initializingProviders, setInitializingProviders] = useState(false);
   const [testingProvider, setTestingProvider] = useState<string | null>(null);
+  const [changingProvider, setChangingProvider] = useState<string | null>(null);
   const [sogoApprovalReference, setSogoApprovalReference] = useState('');
   const [providerDraft, setProviderDraft] = useState<{
     code: string;
@@ -278,6 +305,45 @@ function ProviderOperationsPage() {
       setReload((value) => value + 1);
     } catch (cause) {
       setError(presentAdminError(cause, `${provider.name} environment could not be updated.`));
+    }
+  }
+
+  async function activate(provider: ProviderSetup) {
+    if (!provider.id || changingProvider) return;
+    const blocker = providerActivationBlocker(provider);
+    if (blocker) {
+      setError(presentAdminError({ detail: blocker }, `${provider.name} cannot be activated.`));
+      return;
+    }
+    if (!window.confirm(`Activate ${provider.name}? The provider will become eligible for operations.`)) return;
+    setChangingProvider(provider.code);
+    setError(null);
+    setMessage(null);
+    try {
+      await activateProvider(provider.id);
+      setMessage(`${provider.name} activated successfully.`);
+      setReload((value) => value + 1);
+    } catch (cause) {
+      setError(presentAdminError(cause, `${provider.name} could not be activated.`));
+    } finally {
+      setChangingProvider(null);
+    }
+  }
+
+  async function deactivate(provider: ProviderSetup) {
+    if (!provider.id || changingProvider) return;
+    if (!window.confirm(`Deactivate ${provider.name}? The provider will be removed from active provider operations.`)) return;
+    setChangingProvider(provider.code);
+    setError(null);
+    setMessage(null);
+    try {
+      await deactivateProvider(provider.id);
+      setMessage(`${provider.name} deactivated successfully.`);
+      setReload((value) => value + 1);
+    } catch (cause) {
+      setError(presentAdminError(cause, `${provider.name} could not be deactivated.`));
+    } finally {
+      setChangingProvider(null);
     }
   }
 
@@ -597,6 +663,42 @@ function ProviderOperationsPage() {
                       {testingProvider === provider.code ? 'Testing…' : 'Test connection'}
                     </button>
                     {!provider.runtime_configuration_ready && <small>Configure the required backend environment variables before testing.</small>}
+                  </div>
+                )}
+                {canEdit && provider.activation_supported && (
+                  <div className="provider-operations-actions">
+                    {provider.is_active ? (
+                      <button
+                        className="provider-operations-secondary"
+                        type="button"
+                        disabled={!provider.id || changingProvider !== null}
+                        onClick={() => void deactivate(provider)}
+                      >
+                        {changingProvider === provider.code ? 'Deactivating…' : 'Deactivate'}
+                      </button>
+                    ) : (
+                      <>
+                        <button
+                          className="provider-operations-primary"
+                          type="button"
+                          disabled={!provider.id || changingProvider !== null || providerActivationBlocker(provider) !== null}
+                          onClick={() => void activate(provider)}
+                        >
+                          {changingProvider === provider.code ? 'Activating…' : 'Activate'}
+                        </button>
+                        {providerActivationBlocker(provider) && (
+                          <small>{providerActivationBlocker(provider)}</small>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+                {canEdit && !provider.activation_supported && (
+                  <div className="provider-operations-actions">
+                    <button className="provider-operations-secondary" type="button" disabled>
+                      Activate unavailable
+                    </button>
+                    <small>Activation is unavailable until the provider integration implements an activatable operation.</small>
                   </div>
                 )}
                 {provider.missing_configuration.length > 0 && (

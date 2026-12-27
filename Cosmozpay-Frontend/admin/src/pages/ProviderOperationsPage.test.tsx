@@ -9,9 +9,11 @@ import ProviderOperationsPage from './ProviderOperationsPage';
 vi.mock('../auth/AdminAuthContext', () => ({ useAdminAuth: vi.fn() }));
 vi.mock('../services/adminCatalogue', () => ({ fetchFamilies: vi.fn(), fetchProducts: vi.fn() }));
 vi.mock('../services/adminProviderOperations', () => ({
+  activateProvider: vi.fn(),
   createProvider: vi.fn(),
   configureProviderEnvironment: vi.fn(),
   createProviderCostObservation: vi.fn(),
+  deactivateProvider: vi.fn(),
   attestSogoPartnerApproval: vi.fn(),
   fetchDiscoveries: vi.fn(),
   fetchProviderComparison: vi.fn(),
@@ -28,6 +30,8 @@ const fetchProducts = vi.mocked(catalogue.fetchProducts);
 const createProvider = vi.mocked(operations.createProvider);
 const configureProviderEnvironment = vi.mocked(operations.configureProviderEnvironment);
 const attestSogoPartnerApproval = vi.mocked(operations.attestSogoPartnerApproval);
+const activateProvider = vi.mocked(operations.activateProvider);
+const deactivateProvider = vi.mocked(operations.deactivateProvider);
 const fetchProviderSetup = vi.mocked(operations.fetchProviderSetup);
 const initializeProviderIdentities = vi.mocked(operations.initializeProviderIdentities);
 const fetchDiscoveries = vi.mocked(operations.fetchDiscoveries);
@@ -60,6 +64,7 @@ const provider: operations.ProviderSetup = {
   production_endpoint_validated: false,
   production_readiness_ready: false,
   catalogue_retrieval_ready: false,
+  activation_supported: false,
   partner_approval_required: false,
   sandbox_fallback_blocked: true,
   unsupported_integration: false,
@@ -128,6 +133,8 @@ describe('Admin Provider Operations experience', () => {
     createProvider.mockReset().mockResolvedValue({ id: providerId, code: provider.code, name: provider.name });
     configureProviderEnvironment.mockReset().mockResolvedValue(provider);
     attestSogoPartnerApproval.mockReset().mockResolvedValue(provider);
+    activateProvider.mockReset().mockResolvedValue(provider);
+    deactivateProvider.mockReset().mockResolvedValue({ ...provider, is_active: false, status: 'inactive' });
     initializeProviderIdentities.mockReset().mockResolvedValue({ created: [], existing: [] });
     testProviderConnection.mockReset().mockResolvedValue({
       provider_id: providerId,
@@ -213,6 +220,100 @@ describe('Admin Provider Operations experience', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Test connection' }));
     await waitFor(() => expect(testProviderConnection).toHaveBeenCalledWith(providerId));
     expect(await screen.findByText(/non-transactional connection check verified/)).toBeTruthy();
+  });
+
+  it('requires confirmation and activates an eligible inactive provider', async () => {
+    const eligible = {
+      ...provider,
+      code: 'aidapay',
+      name: 'AidaPay',
+      status: 'inactive',
+      is_active: false,
+      environment: 'production' as const,
+      runtime_configuration_ready: true,
+      production_readiness_ready: true,
+      connection_evidence_current: true,
+      activation_supported: true,
+      unsupported_integration: false,
+    };
+    fetchProviderSetup.mockResolvedValueOnce({ providers: [eligible], service_integrations: serviceIntegrations });
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Activate' }));
+
+    await waitFor(() => expect(activateProvider).toHaveBeenCalledWith(providerId));
+    expect(await screen.findByText('AidaPay activated successfully.')).toBeTruthy();
+  });
+
+  it('shows a disabled activate control and blocker for a provider that is not ready', async () => {
+    fetchProviderSetup.mockResolvedValueOnce({
+      providers: [{
+        ...provider,
+        code: 'vtugate',
+        name: 'VTUGate',
+        status: 'inactive',
+        is_active: false,
+        environment: 'production',
+        runtime_configuration_ready: false,
+        production_readiness_ready: false,
+        connection_evidence_current: false,
+        activation_supported: true,
+        missing_configuration: ['VTUGATE_API_KEY'],
+      }],
+      service_integrations: serviceIntegrations,
+    });
+    renderPage();
+
+    expect((await screen.findByRole('button', { name: 'Activate' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(await screen.findByText(/Runtime configuration is incomplete: VTUGATE_API_KEY/)).toBeTruthy();
+  });
+
+  it('requires confirmation and deactivates an active provider', async () => {
+    const active = {
+      ...provider,
+      code: 'aidapay',
+      name: 'AidaPay',
+      status: 'active',
+      is_active: true,
+      environment: 'production' as const,
+      activation_supported: true,
+    };
+    fetchProviderSetup.mockResolvedValueOnce({ providers: [active], service_integrations: serviceIntegrations });
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Deactivate' }));
+
+    await waitFor(() => expect(deactivateProvider).toHaveBeenCalledWith(providerId));
+    expect(await screen.findByText('AidaPay deactivated successfully.')).toBeTruthy();
+  });
+
+  it('prevents duplicate activation submissions while an activation is loading', async () => {
+    const eligible = {
+      ...provider,
+      code: 'vtugate',
+      name: 'VTUGate',
+      status: 'inactive',
+      is_active: false,
+      environment: 'production' as const,
+      runtime_configuration_ready: true,
+      production_readiness_ready: true,
+      connection_evidence_current: true,
+      activation_supported: true,
+      unsupported_integration: false,
+    };
+    fetchProviderSetup.mockResolvedValueOnce({ providers: [eligible], service_integrations: serviceIntegrations });
+    activateProvider.mockImplementationOnce(() => new Promise(() => undefined));
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    renderPage();
+
+    const button = await screen.findByRole('button', { name: 'Activate' });
+    fireEvent.click(button);
+
+    await waitFor(() => {
+      expect((screen.getByRole('button', { name: 'Activating…' }) as HTMLButtonElement).disabled).toBe(true);
+    });
   });
 
   it('presents known provider setup failures clearly and retains safe diagnostics separately', async () => {

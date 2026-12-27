@@ -25,6 +25,7 @@ export interface ProviderSetup {
   production_readiness_ready: boolean;
   catalogue_retrieval_ready: boolean;
   catalogue_sync_eligible?: boolean;
+  activation_supported: boolean;
   partner_approval_required: boolean;
   sogo_partner_approval_attested?: boolean;
   sogo_partner_approval_attested_at?: string | null;
@@ -259,6 +260,7 @@ function parseProvider(item: unknown): ProviderSetup {
     ...(data.catalogue_sync_eligible !== undefined
       ? { catalogue_sync_eligible: optionalBoolean(data, 'catalogue_sync_eligible') }
       : {}),
+    activation_supported: optionalBoolean(data, 'activation_supported'),
     partner_approval_required: optionalBoolean(data, 'partner_approval_required'),
     ...(data.sogo_partner_approval_attested !== undefined
       ? { sogo_partner_approval_attested: optionalBoolean(data, 'sogo_partner_approval_attested') }
@@ -491,6 +493,28 @@ export async function attestSogoPartnerApproval(
   ), 'The server returned invalid provider approval data.');
   if (!response.data || typeof response.data !== 'object') {
     throw new Error('The server returned invalid provider approval data.');
+  }
+  return parseProvider(response.data);
+}
+
+export async function activateProvider(providerId: string): Promise<ProviderSetup> {
+  const response = record(await sendJson(
+    `/admin/providers/${encodeURIComponent(providerId)}/activate`,
+    {},
+  ), 'The server returned invalid provider activation data.');
+  if (!response.data || typeof response.data !== 'object') {
+    throw new Error('The server returned invalid provider activation data.');
+  }
+  return parseProvider(response.data);
+}
+
+export async function deactivateProvider(providerId: string): Promise<ProviderSetup> {
+  const response = record(await sendJson(
+    `/admin/providers/${encodeURIComponent(providerId)}/deactivate`,
+    {},
+  ), 'The server returned invalid provider deactivation data.');
+  if (!response.data || typeof response.data !== 'object') {
+    throw new Error('The server returned invalid provider deactivation data.');
   }
   return parseProvider(response.data);
 }

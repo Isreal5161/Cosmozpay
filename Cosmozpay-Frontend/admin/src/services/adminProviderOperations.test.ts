@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { requestAdminApi } from './adminAuth';
 import {
+  activateProvider,
   createProvider,
   createProviderCostObservation,
   attestSogoPartnerApproval,
+  deactivateProvider,
   fetchDiscoveries,
   fetchProviderComparison,
   fetchProviderSetup,
@@ -37,6 +39,7 @@ const provider = {
   production_endpoint_validated: false,
   production_readiness_ready: false,
   catalogue_retrieval_ready: false,
+  activation_supported: false,
   partner_approval_required: false,
   sandbox_fallback_blocked: false,
   unsupported_integration: false,
@@ -169,6 +172,30 @@ describe('Admin provider operations API client', () => {
         action: 'attest_sogo_partner_approval',
         config: { evidence_reference: 'approval-record-123' },
       }),
+    });
+  });
+
+  it('calls the dedicated provider activation endpoint', async () => {
+    request.mockResolvedValueOnce({ data: provider });
+
+    await activateProvider(provider.id);
+
+    expect(request).toHaveBeenCalledWith(`/admin/providers/${provider.id}/activate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+  });
+
+  it('calls the dedicated provider deactivation endpoint', async () => {
+    request.mockResolvedValueOnce({ data: provider });
+
+    await deactivateProvider(provider.id);
+
+    expect(request).toHaveBeenCalledWith(`/admin/providers/${provider.id}/deactivate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
     });
   });
 
