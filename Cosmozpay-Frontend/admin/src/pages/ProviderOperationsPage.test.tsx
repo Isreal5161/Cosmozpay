@@ -12,6 +12,7 @@ vi.mock('../services/adminProviderOperations', () => ({
   createProvider: vi.fn(),
   configureProviderEnvironment: vi.fn(),
   createProviderCostObservation: vi.fn(),
+  attestSogoPartnerApproval: vi.fn(),
   fetchDiscoveries: vi.fn(),
   fetchProviderComparison: vi.fn(),
   fetchProviderSetup: vi.fn(),
@@ -26,6 +27,7 @@ const fetchFamilies = vi.mocked(catalogue.fetchFamilies);
 const fetchProducts = vi.mocked(catalogue.fetchProducts);
 const createProvider = vi.mocked(operations.createProvider);
 const configureProviderEnvironment = vi.mocked(operations.configureProviderEnvironment);
+const attestSogoPartnerApproval = vi.mocked(operations.attestSogoPartnerApproval);
 const fetchProviderSetup = vi.mocked(operations.fetchProviderSetup);
 const initializeProviderIdentities = vi.mocked(operations.initializeProviderIdentities);
 const fetchDiscoveries = vi.mocked(operations.fetchDiscoveries);
@@ -125,6 +127,7 @@ describe('Admin Provider Operations experience', () => {
     fetchProducts.mockReset().mockResolvedValue(page([product]));
     createProvider.mockReset().mockResolvedValue({ id: providerId, code: provider.code, name: provider.name });
     configureProviderEnvironment.mockReset().mockResolvedValue(provider);
+    attestSogoPartnerApproval.mockReset().mockResolvedValue(provider);
     initializeProviderIdentities.mockReset().mockResolvedValue({ created: [], existing: [] });
     testProviderConnection.mockReset().mockResolvedValue({
       provider_id: providerId,
@@ -145,7 +148,35 @@ describe('Admin Provider Operations experience', () => {
     expect(screen.getByText('Runtime endpoint')).toBeTruthy();
     expect(screen.getByText('Set up secrets in the approved environment')).toBeTruthy();
     expect(screen.getAllByText(/does not verify authentication/)).toHaveLength(2);
+    expect(screen.getByText('Configuration')).toBeTruthy();
+    expect(screen.getByText('Production readiness')).toBeTruthy();
+    expect(screen.getByText('Catalogue sync eligibility')).toBeTruthy();
+    expect(screen.getByText('Declared catalogue families')).toBeTruthy();
+    expect(screen.getByText('Catalogue retrieval readiness')).toBeTruthy();
     expect(screen.queryByLabelText(/password|token|secret|api key/i)).toBeNull();
+  });
+
+  it('records Sogo partner approval only with an explicit evidence reference', async () => {
+    const sogo: operations.ProviderSetup = {
+      ...provider,
+      code: 'sogo',
+      name: 'Sogo',
+      supported_categories: ['gift_cards'],
+      partner_approval_required: true,
+      sogo_partner_approval_attested: false,
+    };
+    fetchProviderSetup.mockResolvedValue({ providers: [sogo], service_integrations: serviceIntegrations });
+    renderPage();
+
+    fireEvent.change(await screen.findByLabelText('Sogo approval evidence reference'), {
+      target: { value: 'approval-record-123' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Record administrator attestation' }));
+
+    await waitFor(() => expect(attestSogoPartnerApproval).toHaveBeenCalledWith(
+      providerId,
+      'approval-record-123',
+    ));
   });
 
   it('distinguishes configured integrations from implemented adapters and does not claim connection checks', async () => {

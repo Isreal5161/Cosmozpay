@@ -14,6 +14,7 @@ export interface ProviderSetup {
   catalogue_categories: string[];
   connection_test_supported: boolean;
   health_status: string | null;
+  connection_evidence_current?: boolean;
   last_checked_at: string | null;
   last_successful_check_at: string | null;
   last_failed_check_at: string | null;
@@ -23,7 +24,10 @@ export interface ProviderSetup {
   production_endpoint_validated: boolean;
   production_readiness_ready: boolean;
   catalogue_retrieval_ready: boolean;
+  catalogue_sync_eligible?: boolean;
   partner_approval_required: boolean;
+  sogo_partner_approval_attested?: boolean;
+  sogo_partner_approval_attested_at?: string | null;
   sandbox_fallback_blocked: boolean;
   unsupported_integration: boolean;
   missing_configuration: string[];
@@ -36,6 +40,7 @@ export interface ServiceIntegrationSetup {
   area: string;
   implementation_status: 'implemented' | 'partial' | 'unavailable';
   configuration_ready: boolean;
+  catalogue_retrieval_supported?: boolean;
   missing_configuration: string[];
   capabilities: string[];
   unavailable_capabilities: string[];
@@ -239,6 +244,9 @@ function parseProvider(item: unknown): ProviderSetup {
     catalogue_categories: stringArray(data, 'catalogue_categories', message),
     connection_test_supported: boolean(data, 'connection_test_supported', message),
     health_status: nullableString(data, 'health_status', message),
+    ...(data.connection_evidence_current !== undefined
+      ? { connection_evidence_current: optionalBoolean(data, 'connection_evidence_current') }
+      : {}),
     last_checked_at: nullableString(data, 'last_checked_at', message),
     last_successful_check_at: nullableString(data, 'last_successful_check_at', message),
     last_failed_check_at: nullableString(data, 'last_failed_check_at', message),
@@ -248,7 +256,16 @@ function parseProvider(item: unknown): ProviderSetup {
     production_endpoint_validated: optionalBoolean(data, 'production_endpoint_validated'),
     production_readiness_ready: optionalBoolean(data, 'production_readiness_ready'),
     catalogue_retrieval_ready: optionalBoolean(data, 'catalogue_retrieval_ready'),
+    ...(data.catalogue_sync_eligible !== undefined
+      ? { catalogue_sync_eligible: optionalBoolean(data, 'catalogue_sync_eligible') }
+      : {}),
     partner_approval_required: optionalBoolean(data, 'partner_approval_required'),
+    ...(data.sogo_partner_approval_attested !== undefined
+      ? { sogo_partner_approval_attested: optionalBoolean(data, 'sogo_partner_approval_attested') }
+      : {}),
+    ...(data.sogo_partner_approval_attested_at !== undefined
+      ? { sogo_partner_approval_attested_at: nullableString(data, 'sogo_partner_approval_attested_at', message) }
+      : {}),
     sandbox_fallback_blocked: optionalBoolean(data, 'sandbox_fallback_blocked'),
     unsupported_integration: optionalBoolean(data, 'unsupported_integration'),
     missing_configuration: stringArray(data, 'missing_configuration', message),
@@ -269,6 +286,9 @@ function parseServiceIntegration(item: unknown): ServiceIntegrationSetup {
     area: string(data, 'area', message),
     implementation_status: implementationStatus,
     configuration_ready: boolean(data, 'configuration_ready', message),
+    ...(data.catalogue_retrieval_supported !== undefined
+      ? { catalogue_retrieval_supported: optionalBoolean(data, 'catalogue_retrieval_supported') }
+      : {}),
     missing_configuration: stringArray(data, 'missing_configuration', message),
     capabilities: stringArray(data, 'capabilities', message),
     unavailable_capabilities: stringArray(data, 'unavailable_capabilities', message),
@@ -454,6 +474,23 @@ export async function configureProviderEnvironment(
   ), 'The server returned invalid provider configuration data.');
   if (!response.data || typeof response.data !== 'object') {
     throw new Error('The server returned invalid provider configuration data.');
+  }
+  return parseProvider(response.data);
+}
+
+export async function attestSogoPartnerApproval(
+  providerId: string,
+  evidenceReference: string,
+): Promise<ProviderSetup> {
+  const response = record(await sendJson(
+    `/admin/providers/${encodeURIComponent(providerId)}/configure`,
+    {
+      action: 'attest_sogo_partner_approval',
+      config: { evidence_reference: evidenceReference },
+    },
+  ), 'The server returned invalid provider approval data.');
+  if (!response.data || typeof response.data !== 'object') {
+    throw new Error('The server returned invalid provider approval data.');
   }
   return parseProvider(response.data);
 }

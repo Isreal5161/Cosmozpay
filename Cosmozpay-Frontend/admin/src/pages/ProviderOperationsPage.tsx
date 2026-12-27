@@ -13,6 +13,7 @@ import {
   createProvider,
   configureProviderEnvironment,
   createProviderCostObservation,
+  attestSogoPartnerApproval,
   fetchDiscoveries,
   fetchProviderComparison,
   fetchProviderSetup,
@@ -87,6 +88,7 @@ function ProviderOperationsPage() {
   const [providerFormOpen, setProviderFormOpen] = useState(false);
   const [initializingProviders, setInitializingProviders] = useState(false);
   const [testingProvider, setTestingProvider] = useState<string | null>(null);
+  const [sogoApprovalReference, setSogoApprovalReference] = useState('');
   const [providerDraft, setProviderDraft] = useState<{
     code: string;
     name: string;
@@ -246,6 +248,23 @@ function ProviderOperationsPage() {
       setReload((value) => value + 1);
     } finally {
       setTestingProvider(null);
+    }
+  }
+
+  async function recordSogoApproval(provider: ProviderSetup) {
+    if (!provider.id || !sogoApprovalReference.trim() || saving) return;
+    setSaving(true);
+    setError(null);
+    setMessage(null);
+    try {
+      await attestSogoPartnerApproval(provider.id, sogoApprovalReference.trim());
+      setSogoApprovalReference('');
+      setMessage('Administrator attestation recorded. CosMozPay has not independently verified the Sogo evidence reference.');
+      setReload((value) => value + 1);
+    } catch (cause) {
+      setError(presentAdminError(cause, 'Sogo partner approval could not be recorded.'));
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -486,13 +505,13 @@ function ProviderOperationsPage() {
               <article className="provider-operations-panel provider-readiness-card" key={provider.code}>
                 <div className="provider-readiness-card-top">
                   <div><h3>{provider.name}</h3><span>{provider.code} · {provider.category ?? 'Category not assigned'}</span></div>
-                  <span className={`provider-operations-badge ${provider.runtime_configuration_ready ? 'ready' : 'needs-attention'}`}>
+                  <span className={`provider-operations-badge ${provider.production_readiness_ready ? 'ready' : 'needs-attention'}`}>
                     {provider.unsupported_integration
                       ? 'Unsupported / incomplete'
                       : provider.production_readiness_ready
                         ? 'Production ready'
                         : provider.runtime_configuration_ready
-                          ? 'Configuration present · blocked'
+                          ? 'Configuration present · not production ready'
                           : 'Setup needed'}
                   </span>
                 </div>
@@ -516,10 +535,18 @@ function ProviderOperationsPage() {
                   </dd></div>
                   <div><dt>Provider status</dt><dd>{humanize(provider.status)} · {provider.is_active ? 'Active' : 'Inactive'}</dd></div>
                   <div><dt>Service categories</dt><dd>{provider.supported_categories.length ? provider.supported_categories.join(', ') : 'No product-service categories'}</dd></div>
-                  <div><dt>Catalogue retrieval</dt><dd>{provider.catalogue_categories.length ? provider.catalogue_categories.join(', ') : 'Not implemented / contract unverified'}</dd></div>
+                  <div><dt>Configuration</dt><dd>{provider.runtime_configuration_ready ? 'Valid for the selected provider environment' : 'Blocked / incomplete'}</dd></div>
                   <div><dt>Connection status</dt><dd>{provider.connection_test_supported
-                    ? provider.health_status === 'healthy' ? 'Verified' : provider.health_status === 'unhealthy' ? 'Failed' : 'Not tested'
+                    ? provider.health_status === 'healthy'
+                      ? provider.connection_evidence_current ? 'Verified · current' : 'Verified · stale'
+                      : provider.health_status === 'unhealthy' ? 'Failed' : 'Not tested'
                     : 'No verified safe test available'}</dd></div>
+                  <div><dt>Production readiness</dt><dd>{provider.production_readiness_ready ? 'Ready' : 'Blocked'}</dd></div>
+                  <div><dt>Declared catalogue families</dt><dd>{provider.catalogue_categories.length
+                    ? provider.catalogue_categories.join(', ')
+                    : 'None · no verified retrieval contract'}</dd></div>
+                  <div><dt>Catalogue retrieval readiness</dt><dd>{provider.catalogue_retrieval_ready ? 'Ready' : 'Blocked'}</dd></div>
+                  <div><dt>Catalogue sync eligibility</dt><dd>{provider.catalogue_sync_eligible ? 'Eligible' : 'Blocked'}</dd></div>
                   <div><dt>Last connection check</dt><dd>{formatDate(provider.last_checked_at)}</dd></div>
                   <div><dt>Last successful check</dt><dd>{formatDate(provider.last_successful_check_at)}</dd></div>
                   <div><dt>Last failed check</dt><dd>{formatDate(provider.last_failed_check_at)}</dd></div>
@@ -530,6 +557,35 @@ function ProviderOperationsPage() {
                 <p className="provider-readiness-clarification">
                   Configuration readiness does not verify authentication. Connection checks use non-transactional provider operations and never return account balances.
                 </p>
+                {provider.code.toLowerCase() === 'sogo' && provider.partner_approval_required && (
+                  <div className="provider-readiness-notes">
+                    <strong>Administrator attestation of Sogo partner approval</strong>
+                    <p>{provider.sogo_partner_approval_attested
+                      ? `Attested at ${formatDate(provider.sogo_partner_approval_attested_at)}. The evidence reference is not independently verified by CosMozPay.`
+                      : 'Required; no administrator attestation is recorded'}</p>
+                    {canEdit && !provider.sogo_partner_approval_attested && (
+                      <>
+                        <label>
+                          External approval evidence reference
+                          <input
+                            value={sogoApprovalReference}
+                            onChange={(event) => setSogoApprovalReference(event.target.value)}
+                            aria-label="Sogo approval evidence reference"
+                          />
+                        </label>
+                        <p>Record only after independently verifying Sogo partner approval using external evidence. This records your administrator attestation and an audit entry; CosMozPay does not validate the reference with Sogo.</p>
+                        <button
+                          className="provider-operations-secondary"
+                          type="button"
+                          disabled={!provider.id || !sogoApprovalReference.trim() || saving}
+                          onClick={() => void recordSogoApproval(provider)}
+                        >
+                          {saving ? 'Recording…' : 'Record administrator attestation'}
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
                 {canEdit && provider.connection_test_supported && (
                   <div className="provider-operations-actions">
                     <button
@@ -581,6 +637,7 @@ function ProviderOperationsPage() {
                     <dl>
                       <div><dt>Implementation</dt><dd>{implemented ? 'Available in backend' : 'No concrete backend adapter'}</dd></div>
                       <div><dt>Capabilities</dt><dd>{integration.capabilities.length ? integration.capabilities.join(', ') : 'No provider operations implemented'}</dd></div>
+                      <div><dt>Catalogue retrieval</dt><dd>{integration.catalogue_retrieval_supported ? 'Supported' : 'Not supported'}</dd></div>
                       {integration.unavailable_capabilities.length > 0 && (
                         <div><dt>Unavailable</dt><dd>{integration.unavailable_capabilities.join(', ')}</dd></div>
                       )}

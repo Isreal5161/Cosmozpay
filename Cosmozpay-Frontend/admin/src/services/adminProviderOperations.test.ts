@@ -3,6 +3,7 @@ import { requestAdminApi } from './adminAuth';
 import {
   createProvider,
   createProviderCostObservation,
+  attestSogoPartnerApproval,
   fetchDiscoveries,
   fetchProviderComparison,
   fetchProviderSetup,
@@ -153,6 +154,21 @@ describe('Admin provider operations API client', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: '{}',
+    });
+  });
+
+  it('sends Sogo approval evidence through the audited administrator attestation action', async () => {
+    request.mockResolvedValueOnce({ data: provider });
+
+    await attestSogoPartnerApproval(provider.id, 'approval-record-123');
+
+    expect(request).toHaveBeenCalledWith(`/admin/providers/${provider.id}/configure`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'attest_sogo_partner_approval',
+        config: { evidence_reference: 'approval-record-123' },
+      }),
     });
   });
 
