@@ -133,7 +133,7 @@ describe('Admin Provider Operations experience', () => {
     createProvider.mockReset().mockResolvedValue({ id: providerId, code: provider.code, name: provider.name });
     configureProviderEnvironment.mockReset().mockResolvedValue(provider);
     attestSogoPartnerApproval.mockReset().mockResolvedValue(provider);
-    activateProvider.mockReset().mockResolvedValue(provider);
+    activateProvider.mockReset().mockResolvedValue({ ...provider, status: 'active', is_active: true });
     deactivateProvider.mockReset().mockResolvedValue({ ...provider, is_active: false, status: 'inactive' });
     initializeProviderIdentities.mockReset().mockResolvedValue({ created: [], existing: [] });
     testProviderConnection.mockReset().mockResolvedValue({
@@ -236,14 +236,143 @@ describe('Admin Provider Operations experience', () => {
       activation_supported: true,
       unsupported_integration: false,
     };
-    fetchProviderSetup.mockResolvedValueOnce({ providers: [eligible], service_integrations: serviceIntegrations });
+    const active = { ...eligible, status: 'active', is_active: true };
+    fetchProviderSetup
+      .mockResolvedValueOnce({ providers: [eligible], service_integrations: serviceIntegrations })
+      .mockResolvedValueOnce({ providers: [active], service_integrations: serviceIntegrations });
+    activateProvider.mockResolvedValueOnce(active);
     vi.spyOn(window, 'confirm').mockReturnValue(true);
     renderPage();
 
     fireEvent.click(await screen.findByRole('button', { name: 'Activate' }));
 
     await waitFor(() => expect(activateProvider).toHaveBeenCalledWith(providerId));
+    expect(await screen.findByText('Active · Active')).toBeTruthy();
     expect(await screen.findByText('AidaPay activated successfully.')).toBeTruthy();
+  });
+
+  it('does not report success when activation is not confirmed by the backend response', async () => {
+    const eligible = {
+      ...provider,
+      code: 'aidapay',
+      name: 'AidaPay',
+      status: 'inactive',
+      is_active: false,
+      environment: 'production' as const,
+      runtime_configuration_ready: true,
+      production_readiness_ready: true,
+      connection_evidence_current: true,
+      activation_supported: true,
+      unsupported_integration: false,
+    };
+    fetchProviderSetup.mockResolvedValueOnce({ providers: [eligible], service_integrations: serviceIntegrations });
+    activateProvider.mockResolvedValueOnce(eligible);
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Activate' }));
+
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.queryByText('AidaPay activated successfully.')).toBeNull();
+    expect(screen.getByText('Inactive · Inactive')).toBeTruthy();
+    expect(fetchProviderSetup).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the refreshed inactive state instead of claiming activation succeeded', async () => {
+    const eligible = {
+      ...provider,
+      code: 'aidapay',
+      name: 'AidaPay',
+      status: 'inactive',
+      is_active: false,
+      environment: 'production' as const,
+      runtime_configuration_ready: true,
+      production_readiness_ready: true,
+      connection_evidence_current: true,
+      activation_supported: true,
+      unsupported_integration: false,
+    };
+    fetchProviderSetup
+      .mockResolvedValueOnce({ providers: [eligible], service_integrations: serviceIntegrations })
+      .mockResolvedValueOnce({ providers: [eligible], service_integrations: serviceIntegrations });
+    activateProvider.mockResolvedValueOnce({ ...eligible, status: 'active', is_active: true });
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Activate' }));
+
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.queryByText('AidaPay activated successfully.')).toBeNull();
+    expect(screen.getByText('Inactive · Inactive')).toBeTruthy();
+  });
+
+  it('retains backend-confirmed activation state and reports a failed provider-list refresh', async () => {
+    const eligible = {
+      ...provider,
+      code: 'aidapay',
+      name: 'AidaPay',
+      status: 'inactive',
+      is_active: false,
+      environment: 'production' as const,
+      runtime_configuration_ready: true,
+      production_readiness_ready: true,
+      connection_evidence_current: true,
+      activation_supported: true,
+      unsupported_integration: false,
+    };
+    fetchProviderSetup
+      .mockResolvedValueOnce({ providers: [eligible], service_integrations: serviceIntegrations })
+      .mockRejectedValueOnce(new Error('provider list refresh unavailable'));
+    activateProvider.mockResolvedValueOnce({ ...eligible, status: 'active', is_active: true });
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Activate' }));
+
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'Activation was confirmed by the backend, but the provider list could not be refreshed.',
+    );
+    expect(screen.getByText('Active · Active')).toBeTruthy();
+    expect(screen.queryByText('AidaPay activated successfully.')).toBeNull();
+  });
+
+  it('ignores an older provider-list response after a newer activation refresh', async () => {
+    const eligible = {
+      ...provider,
+      code: 'aidapay',
+      name: 'AidaPay',
+      status: 'inactive',
+      is_active: false,
+      environment: 'production' as const,
+      runtime_configuration_ready: true,
+      production_readiness_ready: true,
+      connection_evidence_current: true,
+      activation_supported: true,
+      unsupported_integration: false,
+    };
+    const active = { ...eligible, status: 'active', is_active: true };
+    let releaseStaleSetup: ((setup: operations.ProviderSetupResponse) => void) | undefined;
+    let completeActivation: ((setup: operations.ProviderSetup) => void) | undefined;
+    fetchProviderSetup
+      .mockResolvedValueOnce({ providers: [eligible], service_integrations: serviceIntegrations })
+      .mockImplementationOnce(() => new Promise((resolve) => { releaseStaleSetup = resolve; }))
+      .mockResolvedValueOnce({ providers: [active], service_integrations: serviceIntegrations });
+    activateProvider.mockImplementationOnce(
+      () => new Promise((resolve) => { completeActivation = resolve; }),
+    );
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Activate' }));
+    await waitFor(() => expect(activateProvider).toHaveBeenCalledWith(providerId));
+    fireEvent.click(screen.getByRole('button', { name: 'Initialize known providers' }));
+    await waitFor(() => expect(fetchProviderSetup).toHaveBeenCalledTimes(2));
+
+    completeActivation?.(active);
+    expect(await screen.findByText('AidaPay activated successfully.')).toBeTruthy();
+    releaseStaleSetup?.({ providers: [eligible], service_integrations: serviceIntegrations });
+
+    await waitFor(() => expect(screen.getByText('Active · Active')).toBeTruthy());
   });
 
   it('shows a disabled activate control and blocker for a provider that is not ready', async () => {
@@ -279,7 +408,10 @@ describe('Admin Provider Operations experience', () => {
       environment: 'production' as const,
       activation_supported: true,
     };
-    fetchProviderSetup.mockResolvedValueOnce({ providers: [active], service_integrations: serviceIntegrations });
+    const inactive = { ...active, status: 'inactive', is_active: false };
+    fetchProviderSetup
+      .mockResolvedValueOnce({ providers: [active], service_integrations: serviceIntegrations })
+      .mockResolvedValueOnce({ providers: [inactive], service_integrations: serviceIntegrations });
     vi.spyOn(window, 'confirm').mockReturnValue(true);
     renderPage();
 

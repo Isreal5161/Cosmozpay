@@ -176,10 +176,12 @@ describe('Admin provider operations API client', () => {
   });
 
   it('calls the dedicated provider activation endpoint', async () => {
-    request.mockResolvedValueOnce({ data: provider });
+    request.mockResolvedValueOnce({ data: { ...provider, status: 'active', is_active: true } });
 
-    await activateProvider(provider.id);
+    const result = await activateProvider(provider.id);
 
+    expect(result.status).toBe('active');
+    expect(result.is_active).toBe(true);
     expect(request).toHaveBeenCalledWith(`/admin/providers/${provider.id}/activate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -187,11 +189,21 @@ describe('Admin provider operations API client', () => {
     });
   });
 
+  it('rejects an activation response that does not confirm both active fields', async () => {
+    request.mockResolvedValueOnce({ data: { ...provider, status: 'inactive', is_active: false } });
+
+    await expect(activateProvider(provider.id)).rejects.toThrow(
+      'The server did not confirm the provider as active.',
+    );
+  });
+
   it('calls the dedicated provider deactivation endpoint', async () => {
-    request.mockResolvedValueOnce({ data: provider });
+    request.mockResolvedValueOnce({ data: { ...provider, status: 'inactive', is_active: false } });
 
-    await deactivateProvider(provider.id);
+    const result = await deactivateProvider(provider.id);
 
+    expect(result.status).toBe('inactive');
+    expect(result.is_active).toBe(false);
     expect(request).toHaveBeenCalledWith(`/admin/providers/${provider.id}/deactivate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

@@ -27,6 +27,7 @@ import {
   type DiscoveryPage,
   type ProviderComparison,
   type ProviderSetup,
+  type ProviderSetupResponse,
   type ServiceIntegrationSetup,
   type ProviderEnvironment,
 } from '../services/adminProviderOperations';
@@ -159,20 +160,25 @@ function ProviderOperationsPage() {
   const [message, setMessage] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   const comparisonRequest = useRef(0);
+  const providerSetupRequest = useRef(0);
 
   useEffect(() => {
-    let active = true;
+    const requestId = ++providerSetupRequest.current;
     setError(null);
     fetchProviderSetup().then((setup) => {
-      if (!active) return;
+      if (requestId !== providerSetupRequest.current) return;
       setProviders(setup.providers);
       setServiceIntegrations(setup.service_integrations);
     }).catch((cause: unknown) => {
-      if (active) setError(presentAdminError(cause, 'Provider setup could not be loaded. Refresh and try again.'));
+      if (requestId === providerSetupRequest.current) {
+        setError(presentAdminError(cause, 'Provider setup could not be loaded. Refresh and try again.'));
+      }
     }).finally(() => {
-      if (active) setSetupLoading(false);
+      if (requestId === providerSetupRequest.current) setSetupLoading(false);
     });
-    return () => { active = false; };
+    return () => {
+      if (requestId === providerSetupRequest.current) providerSetupRequest.current += 1;
+    };
   }, [reload]);
 
   useEffect(() => {
@@ -218,6 +224,17 @@ function ProviderOperationsPage() {
     [products, selectedDiscovery],
   );
   const selectedProduct = products.find((product) => product.id === selectedProductId);
+
+  async function refreshProviderSetup(): Promise<ProviderSetupResponse> {
+    const requestId = ++providerSetupRequest.current;
+    const setup = await fetchProviderSetup();
+    if (requestId !== providerSetupRequest.current) {
+      throw new Error('Provider setup changed while the latest status was being verified. Refresh and try again.');
+    }
+    setProviders(setup.providers);
+    setServiceIntegrations(setup.service_integrations);
+    return setup;
+  }
 
   async function submitProvider(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -320,9 +337,30 @@ function ProviderOperationsPage() {
     setError(null);
     setMessage(null);
     try {
-      await activateProvider(provider.id);
+      const activated = await activateProvider(provider.id);
+      if (activated.id !== provider.id || !activated.is_active || activated.status.trim().toLowerCase() !== 'active') {
+        throw new Error('The activation response did not confirm this provider as active.');
+      }
+      setProviders((current) => current.map((item) => item.id === provider.id ? activated : item));
+      let setup: ProviderSetupResponse;
+      try {
+        setup = await refreshProviderSetup();
+      } catch (cause) {
+        setError(presentAdminError(
+          cause,
+          'Activation was confirmed by the backend, but the provider list could not be refreshed. The displayed status reflects the activation response.',
+        ));
+        return;
+      }
+      const refreshed = setup.providers.find((item) => item.id === provider.id);
+      if (!refreshed || !refreshed.is_active || refreshed.status.trim().toLowerCase() !== 'active') {
+        setError(presentAdminError(
+          new Error('The refreshed provider record did not confirm the active state.'),
+          `${provider.name} was not shown as activated because the refreshed provider status does not confirm activation.`,
+        ));
+        return;
+      }
       setMessage(`${provider.name} activated successfully.`);
-      setReload((value) => value + 1);
     } catch (cause) {
       setError(presentAdminError(cause, `${provider.name} could not be activated.`));
     } finally {
@@ -337,9 +375,30 @@ function ProviderOperationsPage() {
     setError(null);
     setMessage(null);
     try {
-      await deactivateProvider(provider.id);
+      const deactivated = await deactivateProvider(provider.id);
+      if (deactivated.id !== provider.id || deactivated.is_active || deactivated.status.trim().toLowerCase() !== 'inactive') {
+        throw new Error('The deactivation response did not confirm this provider as inactive.');
+      }
+      setProviders((current) => current.map((item) => item.id === provider.id ? deactivated : item));
+      let setup: ProviderSetupResponse;
+      try {
+        setup = await refreshProviderSetup();
+      } catch (cause) {
+        setError(presentAdminError(
+          cause,
+          'Deactivation was confirmed by the backend, but the provider list could not be refreshed. The displayed status reflects the deactivation response.',
+        ));
+        return;
+      }
+      const refreshed = setup.providers.find((item) => item.id === provider.id);
+      if (!refreshed || refreshed.is_active || refreshed.status.trim().toLowerCase() !== 'inactive') {
+        setError(presentAdminError(
+          new Error('The refreshed provider record did not confirm the inactive state.'),
+          `${provider.name} was not shown as deactivated because the refreshed provider status does not confirm deactivation.`,
+        ));
+        return;
+      }
       setMessage(`${provider.name} deactivated successfully.`);
-      setReload((value) => value + 1);
     } catch (cause) {
       setError(presentAdminError(cause, `${provider.name} could not be deactivated.`));
     } finally {

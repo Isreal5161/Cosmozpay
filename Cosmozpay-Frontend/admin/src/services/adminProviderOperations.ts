@@ -505,7 +505,11 @@ export async function activateProvider(providerId: string): Promise<ProviderSetu
   if (!response.data || typeof response.data !== 'object') {
     throw new Error('The server returned invalid provider activation data.');
   }
-  return parseProvider(response.data);
+  const provider = parseProvider(response.data);
+  if (!provider.is_active || provider.status.trim().toLowerCase() !== 'active') {
+    throw new Error('The server did not confirm the provider as active.');
+  }
+  return provider;
 }
 
 export async function deactivateProvider(providerId: string): Promise<ProviderSetup> {
@@ -516,7 +520,11 @@ export async function deactivateProvider(providerId: string): Promise<ProviderSe
   if (!response.data || typeof response.data !== 'object') {
     throw new Error('The server returned invalid provider deactivation data.');
   }
-  return parseProvider(response.data);
+  const provider = parseProvider(response.data);
+  if (provider.is_active || provider.status.trim().toLowerCase() !== 'inactive') {
+    throw new Error('The server did not confirm the provider as inactive.');
+  }
+  return provider;
 }
 
 export async function initializeProviderIdentities(): Promise<{
