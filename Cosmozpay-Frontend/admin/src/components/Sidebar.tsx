@@ -17,11 +17,16 @@ const navigationGroups = [
     ],
   },
   {
-    label: 'Catalogue & providers',
+    label: 'Catalogue',
     links: [
-      { to: '/products', label: 'Products' },
-      { to: '/provider-operations', label: 'Provider Operations' },
-      { to: '/provider-costs', label: 'Provider Costs' },
+      { to: '/products', label: 'Product Catalogue' },
+      { to: '/provider-costs', label: 'Provider Pricing' },
+    ],
+  },
+  {
+    label: 'Provider operations',
+    links: [
+      { to: '/provider-operations', label: 'Provider Connections' },
     ],
   },
   {

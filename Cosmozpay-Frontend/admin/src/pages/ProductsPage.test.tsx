@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { useAdminAuth } from '../auth/AdminAuthContext';
 import ProductsPage from './ProductsPage';
 import * as catalogue from '../services/adminCatalogue';
+import * as operations from '../services/adminProviderOperations';
 
 vi.mock('../auth/AdminAuthContext', () => ({ useAdminAuth: vi.fn() }));
 vi.mock('../services/adminCatalogue', () => ({
@@ -18,6 +19,9 @@ vi.mock('../services/adminCatalogue', () => ({
   triggerSync: vi.fn(),
   updateProduct: vi.fn(),
 }));
+vi.mock('../services/adminProviderOperations', () => ({
+  fetchProviderComparison: vi.fn(),
+}));
 
 const adminAuth = vi.mocked(useAdminAuth);
 const fetchFamilies = vi.mocked(catalogue.fetchFamilies);
@@ -30,6 +34,7 @@ const createPrice = vi.mocked(catalogue.createPrice);
 const revisePrice = vi.mocked(catalogue.revisePrice);
 const triggerSync = vi.mocked(catalogue.triggerSync);
 const updateProduct = vi.mocked(catalogue.updateProduct);
+const fetchProviderComparison = vi.mocked(operations.fetchProviderComparison);
 
 const family: catalogue.ProductFamily = {
   id: 'family-airtime',
@@ -117,6 +122,37 @@ const variant: catalogue.ProviderVariant = {
   sync_error: null,
   created_at: '2026-01-01T00:00:00Z',
   updated_at: '2026-01-01T00:00:00Z',
+};
+
+const providerComparison: operations.ProviderComparison = {
+  product: {
+    id: product.id,
+    code: product.code,
+    name: product.name,
+    currency: 'NGN',
+    selling_price: {
+      amount: '100.00',
+      currency: 'NGN',
+      pricing_method: 'fixed_amount',
+      effective_from: '2026-01-01T00:00:00Z',
+    },
+  },
+  providers: [{
+    provider_id: 'provider-1',
+    provider_code: 'aidapay',
+    provider_name: 'AidaPay',
+    variant_id: 'variant-1',
+    provider_product_identifier: 'airtime-mtn-100',
+    provider_catalogue_value: '450.00',
+    provider_catalogue_currency: 'NGN',
+    is_available: true,
+    cost: null,
+    margin: {
+      amount: null,
+      currency: 'NGN',
+      classification: 'UNAVAILABLE',
+    },
+  }],
 };
 
 const syncRun: catalogue.SyncRun = {
@@ -236,6 +272,7 @@ describe('Admin Products experience', () => {
     revisePrice.mockReset().mockResolvedValue(sellingPrice);
     createPrice.mockReset().mockResolvedValue(sellingPrice);
     triggerSync.mockReset().mockResolvedValue(syncRun);
+    fetchProviderComparison.mockReset().mockResolvedValue(providerComparison);
   });
 
   afterEach(() => cleanup());
@@ -243,14 +280,14 @@ describe('Admin Products experience', () => {
   it('shows familiar default categories and real catalogue data in the primary price table', async () => {
     renderPage();
 
-    for (const label of ['Airtime', 'Data', 'Electricity', 'TV Subscription', 'Education', 'Gift Cards']) {
+    for (const label of ['Airtime', 'Data', 'Electricity', 'TV', 'Education', 'Gift Cards', 'Others']) {
       expect(screen.getByRole('button', { name: `Products category ${label}` })).toBeTruthy();
     }
 
     expect(await screen.findByText('MTN 100')).toBeTruthy();
-    expect(screen.getByText('NGN 100.00')).toBeTruthy();
-    expect(screen.getByText('Available')).toBeTruthy();
-    expect(screen.getByText('Enabled')).toBeTruthy();
+    expect(await screen.findByText('₦450.00')).toBeTruthy();
+    expect(screen.getByText('₦100.00')).toBeTruthy();
+    expect(screen.getByText('Active')).toBeTruthy();
     expect(screen.queryByRole('tab', { name: 'Families' })).toBeNull();
   });
 
@@ -258,7 +295,7 @@ describe('Admin Products experience', () => {
     ['Airtime', 'airtime', 'Airtime'],
     ['Data', 'data', 'Data'],
     ['Electricity', 'electricity', 'Electricity'],
-    ['TV Subscription', 'tv', 'TV and Cable'],
+    ['TV', 'tv', 'TV and Cable'],
     ['Education', 'education', 'Education'],
     ['Gift Cards', 'gift_cards', 'Gift Cards'],
   ])('organizes actual %s family records under the familiar category', async (label, code, name) => {
@@ -343,7 +380,7 @@ describe('Admin Products experience', () => {
     fetchVariants.mockResolvedValue(page([]));
     renderPage();
 
-    expect(await screen.findByText('No provider mapping')).toBeTruthy();
+    expect((await screen.findAllByText('No provider mapping')).length).toBeGreaterThan(0);
     expect(screen.getByText('Unavailable')).toBeTruthy();
     expect(screen.queryByText('Available')).toBeNull();
   });
@@ -364,12 +401,12 @@ describe('Admin Products experience', () => {
   it('saves customer price changes as backend revisions and keeps the configured currency', async () => {
     renderPage();
     await screen.findByText('MTN 100');
-    fireEvent.click(screen.getByRole('button', { name: 'Edit price' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
 
-    const dialog = screen.getByRole('dialog', { name: 'Customer selling price · MTN 100' });
-    const amount = within(dialog).getByLabelText('Customer selling price');
+    const dialog = screen.getByRole('dialog', { name: 'Edit product · MTN 100' });
+    const amount = within(dialog).getByLabelText('CosmozPay Selling Price (₦)');
     fireEvent.change(amount, { target: { value: '125.00' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save price revision' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save Selling Price' }));
 
     await waitFor(() => expect(revisePrice).toHaveBeenCalledWith(
       sellingPrice.id,
@@ -387,12 +424,12 @@ describe('Admin Products experience', () => {
     fetchPrices.mockResolvedValue(page([]));
     renderPage();
     await screen.findByText('MTN 100');
-    fireEvent.click(screen.getByRole('button', { name: 'Edit price' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
 
-    const dialog = screen.getByRole('dialog', { name: 'Customer selling price · MTN 100' });
+    const dialog = screen.getByRole('dialog', { name: 'Edit product · MTN 100' });
     expect(within(dialog).getByDisplayValue('NGN')).toBeTruthy();
-    fireEvent.change(within(dialog).getByLabelText('Customer selling price'), { target: { value: '125.00' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save price' }));
+    fireEvent.change(within(dialog).getByLabelText('CosmozPay Selling Price (₦)'), { target: { value: '125.00' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save Selling Price' }));
 
     await waitFor(() => expect(createPrice).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -402,6 +439,63 @@ describe('Admin Products experience', () => {
         fixed_amount: '125.00',
       }),
     ));
+  });
+
+  it('searches products and providers in the catalogue', async () => {
+    renderPage();
+    await screen.findByText('MTN 100');
+    fireEvent.change(screen.getByPlaceholderText('Search products or providers'), {
+      target: { value: 'AidaPay' },
+    });
+    expect(await screen.findByText('AidaPay')).toBeTruthy();
+    fireEvent.change(screen.getByPlaceholderText('Search products or providers'), {
+      target: { value: 'not-a-real-product' },
+    });
+    expect(await screen.findByText(/No airtime products mapped/)).toBeTruthy();
+  });
+
+  it('shows provider price and difference in the edit drawer without making provider price editable', async () => {
+    renderPage();
+    await screen.findByText('MTN 100');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+
+    const dialog = screen.getByRole('dialog', { name: 'Edit product · MTN 100' });
+    expect(within(dialog).getByText('Provider-reported catalogue value, not acquisition cost')).toBeTruthy();
+    expect(within(dialog).getByText('Difference from provider price')).toBeTruthy();
+
+    const amount = within(dialog).getByLabelText('CosmozPay Selling Price (₦)');
+    fireEvent.change(amount, { target: { value: '125.00' } });
+    expect(within(dialog).getByText('-₦325.00')).toBeTruthy();
+
+    fireEvent.click(within(dialog).getByRole('tab', { name: 'Provider Pricing' }));
+    expect(within(dialog).getByText('Prices are fetched automatically from the selected provider.')).toBeTruthy();
+  });
+
+  it('displays verified acquisition cost as the gross-margin base', async () => {
+    fetchProviderComparison.mockResolvedValue({
+      ...providerComparison,
+      providers: [{
+        ...providerComparison.providers[0],
+        cost: {
+          amount: '400.00',
+          currency: 'NGN',
+          evidence_class: 'VERIFIED_CONTRACTUAL',
+          source_reference: 'contract-1',
+          effective_from: '2026-01-01T00:00:00Z',
+          observed_at: '2026-01-02T00:00:00Z',
+          expires_at: null,
+        },
+      }],
+    });
+    renderPage();
+    await screen.findByText('MTN 100');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+
+    const dialog = screen.getByRole('dialog', { name: 'Edit product · MTN 100' });
+    const amount = within(dialog).getByLabelText('CosmozPay Selling Price (₦)');
+    fireEvent.change(amount, { target: { value: '500.00' } });
+    expect(within(dialog).getByText('Gross margin against verified acquisition cost')).toBeTruthy();
+    expect(within(dialog).getByText('₦100.00')).toBeTruthy();
   });
 
   it('requires confirmation before disabling customer availability', async () => {
@@ -433,7 +527,7 @@ describe('Admin Products experience', () => {
     await screen.findByText('MTN 100');
 
     expect(screen.getByText('Read-only access')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Edit price' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Disable MTN 100' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Details' }));
 

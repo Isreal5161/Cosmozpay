@@ -24,6 +24,10 @@ import {
   type SyncCapability,
   type SyncRun,
 } from '../services/adminCatalogue';
+import {
+  fetchProviderComparison,
+  type ProviderComparison,
+} from '../services/adminProviderOperations';
 
 const API_PAGE_SIZE = 100;
 const DEFAULT_NETWORKS = [
@@ -45,9 +49,10 @@ const CATEGORIES = [
   { id: 'airtime', label: 'Airtime', familyKeys: ['airtime'] },
   { id: 'data', label: 'Data', familyKeys: ['data'] },
   { id: 'electricity', label: 'Electricity', familyKeys: ['electricity'] },
-  { id: 'tv', label: 'TV Subscription', familyKeys: ['tv', 'tvsubscription', 'tvandcable'] },
+  { id: 'tv', label: 'TV', familyKeys: ['tv', 'tvsubscription', 'tvandcable'] },
   { id: 'education', label: 'Education', familyKeys: ['education'] },
   { id: 'gift_cards', label: 'Gift Cards', familyKeys: ['giftcards', 'giftcard'] },
+  { id: 'others', label: 'Others', familyKeys: [] },
 ] as const;
 
 type CategoryId = (typeof CATEGORIES)[number]['id'];
@@ -85,6 +90,14 @@ function normalizeCode(value: string): string {
 function familyMatchesCategory(family: ProductFamily, categoryId: CategoryId): boolean {
   const category = CATEGORIES.find((item) => item.id === categoryId);
   if (!category) return false;
+  if (categoryId === 'others') {
+    return !CATEGORIES
+      .filter((item) => item.id !== 'others')
+      .some((item) => item.familyKeys.some((key) => {
+        const familyValues = [normalizeCode(family.code), normalizeCode(family.name)];
+        return familyValues.some((value) => value === key || value.startsWith(key));
+      }));
+  }
   const familyValues = [normalizeCode(family.code), normalizeCode(family.name)];
   return familyValues.some((value) => category.familyKeys.some((key) => value === key || value.startsWith(key)));
 }
@@ -93,6 +106,11 @@ function familyCodeMatchesCategory(familyCode: string, categoryId: CategoryId): 
   const category = CATEGORIES.find((item) => item.id === categoryId);
   if (!category) return false;
   const normalized = normalizeCode(familyCode);
+  if (categoryId === 'others') {
+    return !CATEGORIES
+      .filter((item) => item.id !== 'others')
+      .some((item) => item.familyKeys.some((key) => normalized === key || normalized.startsWith(key)));
+  }
   return category.familyKeys.some((key) => normalized === key || normalized.startsWith(key));
 }
 
@@ -272,12 +290,99 @@ function productProviderLabel(product: CustomerProduct, variants: ProviderVarian
   return names.length > 0 ? names.join(', ') : 'No provider mapping';
 }
 
+function formatNaira(amount: string | null | undefined, currency = 'NGN'): string {
+  if (!amount) return 'Not supplied';
+  const numeric = Number(amount);
+  if (!Number.isFinite(numeric)) return 'Not supplied';
+  if (currency.trim().toUpperCase() === 'NGN') {
+    const absolute = Math.abs(numeric).toLocaleString('en-NG', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+    return `${numeric < 0 ? '-' : ''}₦${absolute}`;
+  }
+  return `${currency.trim().toUpperCase()} ${numeric.toLocaleString('en-NG', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+function providerPriceForVariant(variant: ProviderVariant): { amount: string; currency: string } | null {
+  const amount = variant.source_metadata.provider_reported_catalogue_price;
+  const currency = variant.source_metadata.provider_reported_currency;
+  if (typeof amount !== 'string' || !amount.trim()) return null;
+  if (!Number.isFinite(Number(amount))) return null;
+  return {
+    amount,
+    currency: typeof currency === 'string' && currency.trim() ? currency.trim().toUpperCase() : 'NGN',
+  };
+}
+
+function providerPriceForProduct(
+  product: CustomerProduct,
+  variants: ProviderVariant[],
+  comparison: ProviderComparison | null,
+): { amount: string; currency: string } | null {
+  const compared = comparison?.providers.find((provider) =>
+    provider.provider_catalogue_value !== null
+    && Number.isFinite(Number(provider.provider_catalogue_value)),
+  );
+  if (compared?.provider_catalogue_value) {
+    return {
+      amount: compared.provider_catalogue_value,
+      currency: compared.provider_catalogue_currency?.trim().toUpperCase() ?? product.currency ?? 'NGN',
+    };
+  }
+  for (const variant of variantsForProduct(product, variants)) {
+    const price = providerPriceForVariant(variant);
+    if (price) return price;
+  }
+  return null;
+}
+
+function verifiedAcquisitionCost(
+  comparison: ProviderComparison | null,
+): { amount: string; currency: string; evidenceClass: string } | null {
+  const cost = comparison?.providers
+    .map((provider) => provider.cost)
+    .find((item) =>
+      item !== null
+      && item.amount !== null
+      && (item.evidence_class === 'VERIFIED_ACTUAL' || item.evidence_class === 'VERIFIED_CONTRACTUAL'),
+    );
+  if (!cost?.amount) return null;
+  return {
+    amount: cost.amount,
+    currency: cost.currency,
+    evidenceClass: cost.evidence_class,
+  };
+}
+
+function configuredCost(
+  comparison: ProviderComparison | null,
+): { amount: string; currency: string } | null {
+  const cost = comparison?.providers
+    .map((provider) => provider.cost)
+    .find((item) =>
+      item !== null
+      && item.amount !== null
+      && item.evidence_class === 'ADMIN_CONFIGURED',
+    );
+  if (!cost?.amount) return null;
+  return { amount: cost.amount, currency: cost.currency };
+}
+
 function ProductsPage() {
   const { admin } = useAdminAuth();
   const canMutate = canManage(admin?.role);
   const [categoryId, setCategoryId] = useState<CategoryId>('airtime');
   const [networkFilter, setNetworkFilter] = useState('all');
   const [providerFilter, setProviderFilter] = useState('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [drawerTab, setDrawerTab] = useState<'basic' | 'pricing' | 'settings'>('settings');
+  const [providerComparisons, setProviderComparisons] = useState<Record<string, ProviderComparison>>({});
+  const [comparisonLoading, setComparisonLoading] = useState(false);
+  const [comparisonError, setComparisonError] = useState<string | null>(null);
   const [data, setData] = useState<CatalogueData>(EMPTY_CATALOGUE);
   const [loading, setLoading] = useState(true);
   const [reload, setReload] = useState(0);
@@ -391,6 +496,16 @@ function ProductsPage() {
 
   const visibleProducts = useMemo(() => {
     let result = data.products;
+    const query = searchQuery.trim().toLowerCase();
+    if (query) {
+      result = result.filter((product) => {
+        const network = networkForProduct(product, data.variants);
+        const provider = productProviderLabel(product, data.variants);
+        return [product.name, product.code, product.denomination, network, provider]
+          .filter((value): value is string => Boolean(value))
+          .some((value) => value.toLowerCase().includes(query));
+      });
+    }
     if (categoryId === 'airtime' || categoryId === 'data') {
       if (networkFilter !== 'all') {
         result = result.filter((product) => productMatchesNetwork(product, data.variants, networkFilter));
@@ -401,11 +516,34 @@ function ProductsPage() {
       );
     }
     return result;
-  }, [categoryId, data.products, data.variants, networkFilter, providerFilter]);
+  }, [categoryId, data.products, data.variants, networkFilter, providerFilter, searchQuery]);
 
   const providerOptions = useMemo(() => Array.from(new Set(
     data.variants.map((variant) => variant.provider_name).filter(Boolean),
   )).sort((left, right) => left.localeCompare(right)), [data.variants]);
+
+  useEffect(() => {
+    let active = true;
+    if (visibleProducts.length === 0) {
+      setProviderComparisons({});
+      setComparisonLoading(false);
+      return () => { active = false; };
+    }
+    setComparisonLoading(true);
+    Promise.allSettled(
+      visibleProducts.map((product) => fetchProviderComparison(product.id)),
+    ).then((results) => {
+      if (!active) return;
+      const next: Record<string, ProviderComparison> = {};
+      results.forEach((result, index) => {
+        if (result.status === 'fulfilled') next[visibleProducts[index].id] = result.value;
+      });
+      setProviderComparisons(next);
+    }).finally(() => {
+      if (active) setComparisonLoading(false);
+    });
+    return () => { active = false; };
+  }, [visibleProducts]);
 
   const currentPriceForDraft = useMemo(() => {
     if (!priceProduct || !priceDraft.currency) return undefined;
@@ -426,6 +564,7 @@ function ProductsPage() {
     setCategoryId(nextCategory);
     setNetworkFilter('all');
     setProviderFilter('all');
+    setSearchQuery('');
     setNotice(null);
     setSyncError(null);
     setSyncMutationError(null);
@@ -453,6 +592,20 @@ function ProductsPage() {
       evidence_note: currentPrice?.evidence_note ?? '',
     });
     setPriceProduct(product);
+    setDrawerTab('settings');
+    setComparisonError(null);
+    setComparisonLoading(true);
+    void fetchProviderComparison(product.id)
+      .then((comparison) => {
+        setProviderComparisons((current) => ({ ...current, [product.id]: comparison }));
+      })
+      .catch((cause: unknown) => {
+        setComparisonError(presentAdminError(
+          cause,
+          'Provider catalogue and cost information could not be loaded.',
+        ).message);
+      })
+      .finally(() => setComparisonLoading(false));
   };
 
   const changePriceCurrency = (currency: string) => {
@@ -579,8 +732,8 @@ function ProductsPage() {
     <div className="products-page">
       <AdminPageHeader
         eyebrow="Catalogue"
-        title="Products & Customer Pricing"
-        description="Manage discovered products, provider mappings, customer selling prices, and availability."
+        title="Product Catalogue"
+        description="Manage products, view provider prices and set your selling price"
         actions={<>
           {!canMutate && <span className="products-readonly">Read-only access</span>}
           <button type="button" className="products-button" onClick={retry} disabled={loading}>Refresh</button>
@@ -623,9 +776,20 @@ function ProductsPage() {
             <h2 className="section-title">{category.label}</h2>
             <p>Customer selling prices and availability come from the Admin catalogue APIs.</p>
           </div>
-          <button type="button" className="products-button" onClick={retry} disabled={loading}>
-            Refresh
-          </button>
+          <div className="products-table-actions">
+            <label className="products-search">
+              <span>Search</span>
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(event) => setSearchQuery(event.target.value)}
+                placeholder="Search products or providers"
+              />
+            </label>
+            <button type="button" className="products-button" onClick={retry} disabled={loading}>
+              Refresh
+            </button>
+          </div>
         </div>
 
         {(categoryId === 'airtime' || categoryId === 'data') && (
@@ -690,8 +854,9 @@ function ProductsPage() {
               <thead>
                 <tr>
                   <th>Product</th>
-                  <th>Customer selling price</th>
-                  <th>Availability</th>
+                  <th>Provider</th>
+                  <th>Provider Price</th>
+                  <th>Your Price</th>
                   <th>Status</th>
                   <th><span className="products-sr-only">Actions</span></th>
                 </tr>
@@ -706,29 +871,41 @@ function ProductsPage() {
                     data.capabilities,
                   );
                   const network = networkForProduct(product, data.variants);
+                  const providerPrice = providerPriceForProduct(
+                    product,
+                    data.variants,
+                    providerComparisons[product.id] ?? null,
+                  );
+                  const sellingPrice = currentPrices(pricesForProduct(product, data.prices))[0];
+                  const status = !product.is_active
+                    ? 'Disabled'
+                    : !availability.available
+                      ? 'Unavailable'
+                      : 'Active';
                   return (
                     <tr key={product.id}>
                       <td>
                         <strong>{product.name}</strong>
                         <small>
                           {network ? `${DEFAULT_NETWORKS.find((item) => item.id === network)?.label ?? network} · ` : ''}
-                          {productProviderLabel(product, data.variants)}
+                          {product.denomination ?? product.family_name}
                         </small>
                       </td>
-                      <td>{productPriceLabel(product, data.prices)}</td>
                       <td>
-                        <span
-                          className={`products-status ${availability.available ? 'is-available' : 'is-unavailable'}`}
-                          title={availability.reason}
-                        >
-                          {availability.available ? 'Available' : 'Unavailable'}
-                        </span>
-                        {!availability.available && <small>{availability.reason}</small>}
+                        {productProviderLabel(product, data.variants)}
+                        {productVariants.length > 0 && <small>{productVariants[0].provider_code}</small>}
                       </td>
+                      <td>{providerPrice ? formatNaira(providerPrice.amount, providerPrice.currency) : 'Not returned'}</td>
+                      <td>{sellingPrice ? formatNaira(sellingPrice.fixed_amount, sellingPrice.currency) : 'Not set'}</td>
                       <td>
-                        <span className={`products-status ${product.is_active ? 'is-enabled' : 'is-disabled'}`}>
-                          {product.is_active ? 'Enabled' : 'Disabled'}
+                        <span className={`products-status ${
+                          status === 'Active'
+                            ? 'is-enabled'
+                            : 'is-disabled'
+                        }`}>
+                          {status}
                         </span>
+                        {status !== 'Active' && <small>{availability.reason}</small>}
                       </td>
                       <td className="products-actions">
                         <button
@@ -745,7 +922,7 @@ function ProductsPage() {
                               className="products-button products-primary"
                               onClick={() => editPrice(product)}
                             >
-                              Edit price
+                              Edit
                             </button>
                             <button
                               type="button"
@@ -1087,83 +1264,205 @@ function ProductsPage() {
 
       <Modal
         open={priceProduct !== null}
-        title={priceProduct ? `Customer selling price · ${priceProduct.name}` : 'Customer selling price'}
+        title={priceProduct ? `Edit product · ${priceProduct.name}` : 'Edit product'}
         closeDisabled={priceSaving}
         onClose={() => { setPriceProduct(null); setPriceError(null); }}
+        className="products-edit-drawer"
       >
         {priceProduct && (
-          <form className="products-price-form" onSubmit={(event) => void savePrice(event)}>
-            {priceError && <div className="products-error" role="alert">{priceError}</div>}
-            <p>
-              This saves a fixed customer selling price through the catalogue API. Previous revisions,
-              effective dates, and audit records are retained by the backend.
-            </p>
-            {priceCurrencies.length > 1 ? (
-              <label>
-                <span>Currency</span>
-                <select value={priceDraft.currency} onChange={(event) => changePriceCurrency(event.target.value)}>
-                  {priceCurrencies.map((currency) => <option key={currency} value={currency}>{currency}</option>)}
-                </select>
-              </label>
-            ) : (
-              <label>
-                <span>Currency</span>
-                <input value={priceDraft.currency} readOnly aria-readonly="true" />
-              </label>
-            )}
-            {currentPriceForDraft && currentPriceForDraft.pricing_method !== 'fixed_amount' && (
-              <p className="products-info">
-                The current record uses {currentPriceForDraft.pricing_method.replace(/_/g, ' ')}. Customer
-                catalogue quotes support fixed amounts only; saving creates an explicit fixed-amount revision.
-              </p>
-            )}
-            <label>
-              <span>Customer selling price</span>
-              <input
-                type="number"
-                min="0.01"
-                step="any"
-                value={priceDraft.amount}
-                onChange={(event) => setPriceDraft({ ...priceDraft, amount: event.target.value })}
-                required
-              />
-            </label>
-            <div className="products-price-dates">
-              <label>
-                <span>Effective from</span>
-                <input
-                  type="datetime-local"
-                  value={priceDraft.effective_from}
-                  onChange={(event) => setPriceDraft({ ...priceDraft, effective_from: event.target.value })}
-                  required
-                />
-              </label>
-              <label>
-                <span>Effective until (optional)</span>
-                <input
-                  type="datetime-local"
-                  value={priceDraft.effective_until}
-                  onChange={(event) => setPriceDraft({ ...priceDraft, effective_until: event.target.value })}
-                />
-              </label>
-            </div>
-            <label>
-              <span>Administrative note (optional)</span>
-              <textarea
-                value={priceDraft.evidence_note}
-                onChange={(event) => setPriceDraft({ ...priceDraft, evidence_note: event.target.value })}
-                maxLength={2000}
-              />
-            </label>
-            <div className="products-form-actions">
-              <button type="button" className="products-button" onClick={() => setPriceProduct(null)} disabled={priceSaving}>
-                Cancel
-              </button>
-              <button type="submit" className="products-button products-primary" disabled={priceSaving}>
-                {priceSaving ? 'Saving…' : currentPriceForDraft ? 'Save price revision' : 'Save price'}
-              </button>
-            </div>
-          </form>
+          (() => {
+            const comparison = providerComparisons[priceProduct.id] ?? null;
+            const productVariants = variantsForProduct(priceProduct, data.variants);
+            const providerPrice = providerPriceForProduct(priceProduct, data.variants, comparison);
+            const verifiedCost = verifiedAcquisitionCost(comparison);
+            const configured = configuredCost(comparison);
+            const sellingAmount = Number(priceDraft.amount);
+            const marginBase = verifiedCost ?? providerPrice;
+            const difference = Number.isFinite(sellingAmount) && sellingAmount > 0 && marginBase
+              ? sellingAmount - Number(marginBase.amount)
+              : null;
+            const marginLabel = verifiedCost
+              ? 'Gross margin against verified acquisition cost'
+              : 'Difference from provider price';
+            return (
+              <div className="products-edit-drawer-content">
+                <div className="products-edit-tabs" role="tablist" aria-label="Product edit sections">
+                  {([
+                    ['basic', 'Basic Info'],
+                    ['pricing', 'Provider Pricing'],
+                    ['settings', 'Settings'],
+                  ] as const).map(([tab, label]) => (
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={drawerTab === tab}
+                      className={drawerTab === tab ? 'is-selected' : ''}
+                      key={tab}
+                      onClick={() => setDrawerTab(tab)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                {drawerTab === 'basic' && (
+                  <section className="products-edit-section" role="tabpanel">
+                    <dl className="products-detail-grid">
+                      <div><dt>Product name</dt><dd>{priceProduct.name}</dd></div>
+                      <div><dt>Category</dt><dd>{priceProduct.family_name}</dd></div>
+                      <div><dt>Network/service</dt><dd>{networkForProduct(priceProduct, data.variants) ?? priceProduct.service_identifier ?? 'Not assigned'}</dd></div>
+                      <div><dt>Provider</dt><dd>{productProviderLabel(priceProduct, data.variants)}</dd></div>
+                      <div><dt>Existing mapping</dt><dd>{productVariants.length ? productVariants.map((variant) => variant.provider_package_name ?? variant.provider_package_identifier).join(', ') : 'No mapping'}</dd></div>
+                      <div><dt>Product status</dt><dd>{priceProduct.is_active ? 'Enabled' : 'Disabled'}</dd></div>
+                    </dl>
+                  </section>
+                )}
+
+                {drawerTab === 'pricing' && (
+                  <section className="products-edit-section" role="tabpanel">
+                    <p className="products-info">Prices are fetched automatically from the selected provider.</p>
+                    {comparisonLoading && <p className="products-info">Loading provider and acquisition-cost details…</p>}
+                    {comparisonError && <div className="products-error" role="alert">{comparisonError}</div>}
+                    {productVariants.length === 0 ? (
+                      <p>No provider mapping is linked to this product.</p>
+                    ) : (
+                      productVariants.map((variant) => {
+                        const variantPrice = providerPriceForVariant(variant);
+                        return (
+                          <dl className="products-detail-grid" key={variant.id}>
+                            <div><dt>Provider name</dt><dd>{variant.provider_name}</dd></div>
+                            <div><dt>Provider status</dt><dd>{variant.is_available && variant.sync_status === 'succeeded' ? 'Available' : 'Unavailable'}</dd></div>
+                            <div><dt>Service/network</dt><dd>{variant.provider_network_identifier ?? variant.provider_service_identifier ?? 'Not assigned'}</dd></div>
+                            <div><dt>Provider Price</dt><dd>{variantPrice ? formatNaira(variantPrice.amount, variantPrice.currency) : 'Not returned'}</dd></div>
+                          </dl>
+                        );
+                      })
+                    )}
+                    {verifiedCost && (
+                      <div className="products-cost-summary">
+                        <span>Verified acquisition cost</span>
+                        <strong>{formatNaira(verifiedCost.amount, verifiedCost.currency)}</strong>
+                        <small>{verifiedCost.evidenceClass === 'VERIFIED_ACTUAL' ? 'Verified actual cost' : 'Verified contractual cost'}</small>
+                      </div>
+                    )}
+                    {!verifiedCost && configured && (
+                      <div className="products-cost-summary">
+                        <span>Configured acquisition cost</span>
+                        <strong>{formatNaira(configured.amount, configured.currency)}</strong>
+                        <small>Administrator-configured evidence, not independently verified provider cost</small>
+                      </div>
+                    )}
+                    {!verifiedCost && !configured && (
+                      <p className="products-info">No verified acquisition cost is available. No profit or margin is calculated.</p>
+                    )}
+                  </section>
+                )}
+
+                {drawerTab === 'settings' && (
+                  <form className="products-price-form" onSubmit={(event) => void savePrice(event)}>
+                    {priceError && <div className="products-error" role="alert">{priceError}</div>}
+                    <p className="products-info">
+                      This saves a fixed customer selling price through the catalogue API. Previous revisions,
+                      effective dates, and audit records are retained by the backend.
+                    </p>
+                    {comparisonLoading && <p className="products-info">Loading provider price…</p>}
+                    {providerPrice && (
+                      <div className="products-cost-summary">
+                        <span>Provider Price</span>
+                        <strong>{formatNaira(providerPrice.amount, providerPrice.currency)}</strong>
+                        <small>Provider-reported catalogue value, not acquisition cost</small>
+                      </div>
+                    )}
+                    {verifiedCost ? (
+                      <div className="products-cost-summary">
+                        <span>Verified acquisition cost</span>
+                        <strong>{formatNaira(verifiedCost.amount, verifiedCost.currency)}</strong>
+                      </div>
+                    ) : configured ? (
+                      <div className="products-cost-summary">
+                        <span>Configured acquisition cost</span>
+                        <strong>{formatNaira(configured.amount, configured.currency)}</strong>
+                        <small>Not independently verified</small>
+                      </div>
+                    ) : (
+                      <p className="products-info">No verified acquisition cost is available. Margin cannot be calculated.</p>
+                    )}
+                    {priceCurrencies.length > 1 ? (
+                      <label>
+                        <span>Currency</span>
+                        <select value={priceDraft.currency} onChange={(event) => changePriceCurrency(event.target.value)}>
+                          {priceCurrencies.map((currency) => <option key={currency} value={currency}>{currency}</option>)}
+                        </select>
+                      </label>
+                    ) : (
+                      <label>
+                        <span>Currency</span>
+                        <input value={priceDraft.currency} readOnly aria-readonly="true" />
+                      </label>
+                    )}
+                    {currentPriceForDraft && currentPriceForDraft.pricing_method !== 'fixed_amount' && (
+                      <p className="products-info">
+                        The current record uses {currentPriceForDraft.pricing_method.replace(/_/g, ' ')}.
+                        Saving creates an explicit fixed-amount revision.
+                      </p>
+                    )}
+                    <label>
+                      <span>CosmozPay Selling Price (₦)</span>
+                      <input
+                        type="number"
+                        min="0.01"
+                        step="0.01"
+                        value={priceDraft.amount}
+                        onChange={(event) => setPriceDraft({ ...priceDraft, amount: event.target.value })}
+                        required
+                      />
+                    </label>
+                    {difference !== null && (
+                      <div className="products-margin-summary">
+                        <span>{verifiedCost ? marginLabel : 'Difference from provider price'}</span>
+                        <strong>{formatNaira(difference.toFixed(2), marginBase?.currency ?? priceDraft.currency)}</strong>
+                      </div>
+                    )}
+                    <div className="products-price-dates">
+                      <label>
+                        <span>Effective from</span>
+                        <input
+                          type="datetime-local"
+                          value={priceDraft.effective_from}
+                          onChange={(event) => setPriceDraft({ ...priceDraft, effective_from: event.target.value })}
+                          required
+                        />
+                      </label>
+                      <label>
+                        <span>Effective until (optional)</span>
+                        <input
+                          type="datetime-local"
+                          value={priceDraft.effective_until}
+                          onChange={(event) => setPriceDraft({ ...priceDraft, effective_until: event.target.value })}
+                        />
+                      </label>
+                    </div>
+                    <label>
+                      <span>Administrative note (optional)</span>
+                      <textarea
+                        value={priceDraft.evidence_note}
+                        onChange={(event) => setPriceDraft({ ...priceDraft, evidence_note: event.target.value })}
+                        maxLength={2000}
+                      />
+                    </label>
+                    <div className="products-form-actions">
+                      <button type="button" className="products-button" onClick={() => setPriceProduct(null)} disabled={priceSaving}>
+                        Cancel
+                      </button>
+                      <button type="submit" className="products-button products-primary" disabled={priceSaving}>
+                        {priceSaving ? 'Saving…' : currentPriceForDraft ? 'Save Selling Price' : 'Save Selling Price'}
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </div>
+            );
+          })()
         )}
       </Modal>
     </div>
