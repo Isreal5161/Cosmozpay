@@ -323,12 +323,13 @@ function formatNaira(amount: string | null | undefined, currency = 'NGN'): strin
 }
 
 function providerPriceForVariant(variant: ProviderVariant): { amount: string; currency: string } | null {
-  const amount = variant.source_metadata.provider_reported_catalogue_price;
+  const amount = variant.source_metadata.provider_reported_catalogue_price
+    ?? variant.source_metadata.provider_reported_catalogue_price_original;
   const currency = variant.source_metadata.provider_reported_currency;
-  if (typeof amount !== 'string' || !amount.trim()) return null;
+  if ((typeof amount !== 'string' && typeof amount !== 'number') || (typeof amount === 'string' && !amount.trim())) return null;
   if (!Number.isFinite(Number(amount))) return null;
   return {
-    amount,
+    amount: String(amount),
     currency: typeof currency === 'string' && currency.trim() ? currency.trim().toUpperCase() : 'NGN',
   };
 }
@@ -1062,8 +1063,11 @@ function ProductsPage() {
               </thead>
               <tbody>
                 {visibleDiscoveries.map((discovery) => {
-                  const providerPrice = typeof discovery.source_metadata.provider_reported_catalogue_price === 'string'
-                    ? discovery.source_metadata.provider_reported_catalogue_price
+                  const providerPrice = (
+                    typeof discovery.source_metadata.provider_reported_catalogue_price === 'string'
+                    || typeof discovery.source_metadata.provider_reported_catalogue_price === 'number'
+                  )
+                    ? String(discovery.source_metadata.provider_reported_catalogue_price)
                     : null;
                   const currency = typeof discovery.source_metadata.provider_reported_currency === 'string'
                     ? discovery.source_metadata.provider_reported_currency
@@ -1491,13 +1495,14 @@ function ProductsPage() {
             <section className="products-edit-section">
               <h3>Provider price</h3>
               <p className="products-info">Provider-returned prices are read-only and are not acquisition cost evidence.</p>
-              {typeof setupDiscovery.source_metadata.provider_reported_catalogue_price === 'string'
+              {(typeof setupDiscovery.source_metadata.provider_reported_catalogue_price === 'string'
+                || typeof setupDiscovery.source_metadata.provider_reported_catalogue_price === 'number')
                 ? (
                   <div className="products-cost-summary">
                     <span>Provider price</span>
                     <strong>
                       {formatNaira(
-                        setupDiscovery.source_metadata.provider_reported_catalogue_price,
+                        String(setupDiscovery.source_metadata.provider_reported_catalogue_price),
                         typeof setupDiscovery.source_metadata.provider_reported_currency === 'string'
                           ? setupDiscovery.source_metadata.provider_reported_currency
                           : setupDiscovery.currency ?? 'NGN',
@@ -1523,7 +1528,10 @@ function ProductsPage() {
               </label>
               {setupSellingPrice && (() => {
                 const providerValue = setupDiscovery.source_metadata.provider_reported_catalogue_price;
-                const providerAmount = typeof providerValue === 'string' ? Number(providerValue) : null;
+                const providerAmount = (
+                  typeof providerValue === 'string'
+                  || typeof providerValue === 'number'
+                ) ? Number(providerValue) : null;
                 const sellingAmount = Number(setupSellingPrice);
                 if (providerAmount !== null && Number.isFinite(providerAmount) && Number.isFinite(sellingAmount)) {
                   return (

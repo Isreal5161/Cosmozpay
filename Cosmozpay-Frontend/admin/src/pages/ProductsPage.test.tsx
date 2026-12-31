@@ -520,7 +520,13 @@ describe('Admin Products experience', () => {
     fetchProducts.mockResolvedValue(page([]));
     fetchVariants.mockResolvedValue(page([]));
     fetchPrices.mockResolvedValue(page([]));
-    fetchDiscoveries.mockResolvedValue(page([discovery]));
+    fetchDiscoveries.mockResolvedValue(page([{
+      ...discovery,
+      source_metadata: {
+        provider_reported_catalogue_price: 450,
+        provider_reported_currency: 'NGN',
+      },
+    }]));
     renderPage();
 
     expect(await screen.findByText('Airtime Glo')).toBeTruthy();
