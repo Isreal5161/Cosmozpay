@@ -7,6 +7,7 @@ import Modal from '../components/Modal';
 import AdminPageHeader from '../components/AdminPageHeader';
 import {
   createPrice,
+  createProduct,
   fetchFamilies,
   fetchPrices,
   fetchProducts,
@@ -25,8 +26,13 @@ import {
   type SyncRun,
 } from '../services/adminCatalogue';
 import {
+  fetchDiscoveries,
   fetchProviderComparison,
+  fetchProviderSetup,
+  mapDiscovery,
   type ProviderComparison,
+  type ProviderSetupResponse,
+  type CatalogueDiscovery,
 } from '../services/adminProviderOperations';
 
 const API_PAGE_SIZE = 100;
@@ -64,6 +70,8 @@ interface CatalogueData {
   variants: ProviderVariant[];
   prices: SellingPrice[];
   capabilities: SyncCapability[];
+  discoveries: CatalogueDiscovery[];
+  providerSetup: ProviderSetupResponse | null;
 }
 
 interface PriceDraft {
@@ -81,6 +89,8 @@ const EMPTY_CATALOGUE: CatalogueData = {
   variants: [],
   prices: [],
   capabilities: [],
+  discoveries: [],
+  providerSetup: null,
 };
 
 function normalizeCode(value: string): string {
@@ -137,10 +147,13 @@ async function fetchAllPages<T>(
 }
 
 async function loadCategoryData(categoryId: CategoryId): Promise<CatalogueData> {
-  const [allFamilies, capabilities] = await Promise.all([
+  const [allFamilies, capabilities, discoveryPage, providerSetup] = await Promise.all([
     fetchAllPages((page, page_size) => fetchFamilies({ page, page_size })),
     fetchSyncCapabilities(),
+    fetchAllPages((page, page_size) => fetchDiscoveries({ page, page_size })),
+    fetchProviderSetup(),
   ]);
+  const discoveries = discoveryPage as CatalogueDiscovery[];
   const families = allFamilies.filter((family) => familyMatchesCategory(family, categoryId));
   const familyData = await Promise.all(families.map(async (family) => {
     const [products, variants, prices] = await Promise.all([
@@ -157,6 +170,8 @@ async function loadCategoryData(categoryId: CategoryId): Promise<CatalogueData> 
     variants: familyData.flatMap((data) => data.variants),
     prices: familyData.flatMap((data) => data.prices),
     capabilities,
+    discoveries,
+    providerSetup,
   };
 }
 
@@ -401,6 +416,12 @@ function ProductsPage() {
   });
   const [priceSaving, setPriceSaving] = useState(false);
   const [priceError, setPriceError] = useState<string | null>(null);
+  const [setupDiscovery, setSetupDiscovery] = useState<CatalogueDiscovery | null>(null);
+  const [setupName, setSetupName] = useState('');
+  const [setupSellingPrice, setSetupSellingPrice] = useState('');
+  const [setupAvailable, setSetupAvailable] = useState(true);
+  const [setupSaving, setSetupSaving] = useState(false);
+  const [setupError, setSetupError] = useState<string | null>(null);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [syncRuns, setSyncRuns] = useState<SyncRun[]>([]);
   const [syncLoading, setSyncLoading] = useState(false);
@@ -510,7 +531,8 @@ function ProductsPage() {
       if (networkFilter !== 'all') {
         result = result.filter((product) => productMatchesNetwork(product, data.variants, networkFilter));
       }
-    } else if (providerFilter !== 'all') {
+    }
+    if (providerFilter !== 'all') {
       result = result.filter((product) =>
         variantsForProduct(product, data.variants).some((variant) => variant.provider_name === providerFilter),
       );
@@ -518,9 +540,31 @@ function ProductsPage() {
     return result;
   }, [categoryId, data.products, data.variants, networkFilter, providerFilter, searchQuery]);
 
-  const providerOptions = useMemo(() => Array.from(new Set(
-    data.variants.map((variant) => variant.provider_name).filter(Boolean),
-  )).sort((left, right) => left.localeCompare(right)), [data.variants]);
+  const providerOptions = useMemo(() => Array.from(new Set([
+    ...data.variants.map((variant) => variant.provider_name).filter(Boolean),
+    ...data.discoveries.map((discovery) => discovery.provider_name).filter(Boolean),
+  ])).sort((left, right) => left.localeCompare(right)), [data.variants, data.discoveries]);
+
+  const visibleDiscoveries = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    return data.discoveries
+      .filter((discovery) => discovery.status !== 'rejected')
+      .filter((discovery) => {
+        if (discovery.mapped_product_id) return false;
+        if (!familyCodeMatchesCategory(discovery.family_code, categoryId)) return false;
+        if (providerFilter !== 'all' && discovery.provider_name !== providerFilter) return false;
+        if (categoryId === 'airtime' || categoryId === 'data') {
+          if (networkFilter !== 'all') {
+            const network = normalizeNetwork(discovery.network_identifier ?? discovery.provider_network_identifier);
+            if (network !== networkFilter) return false;
+          }
+        }
+        if (!query) return true;
+        return [discovery.provider_package_name, discovery.provider_package_identifier, discovery.provider_name, discovery.network_identifier]
+          .filter((value): value is string => Boolean(value))
+          .some((value) => value.toLowerCase().includes(query));
+      });
+  }, [categoryId, data.discoveries, networkFilter, providerFilter, searchQuery]);
 
   useEffect(() => {
     let active = true;
@@ -574,6 +618,98 @@ function ProductsPage() {
   };
 
   const retry = () => setReload((current) => current + 1);
+
+  const openDiscoverySetup = (discovery: CatalogueDiscovery) => {
+    setSetupDiscovery(discovery);
+    setSetupName(discovery.provider_package_name ?? discovery.provider_package_identifier);
+    setSetupSellingPrice('');
+    setSetupAvailable(true);
+    setSetupError(null);
+  };
+
+  const saveDiscoverySetup = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!canMutate || !setupDiscovery || setupSaving) return;
+    const amount = setupSellingPrice.trim();
+    if (!amount || !Number.isFinite(Number(amount)) || Number(amount) <= 0) {
+      setSetupError('Enter a valid positive customer selling price.');
+      return;
+    }
+    setSetupSaving(true);
+    setSetupError(null);
+    setNotice(null);
+    try {
+      const family = data.families.find((item) => item.id === setupDiscovery.family_id);
+      if (!family) throw new Error('The product category could not be resolved.');
+
+      const matchingProduct = data.products.find((product) =>
+        normalizeCode(product.name) === normalizeCode(setupName)
+        || (
+          product.network_identifier
+          && normalizeNetwork(product.network_identifier) === normalizeNetwork(
+            setupDiscovery.network_identifier ?? setupDiscovery.provider_network_identifier,
+          )
+          && product.denomination === setupDiscovery.denomination
+        ),
+      );
+
+      let product: CustomerProduct;
+      if (matchingProduct) {
+        product = matchingProduct;
+      } else {
+        const code = [
+          setupDiscovery.family_code,
+          setupDiscovery.network_identifier ?? setupDiscovery.provider_network_identifier,
+          setupDiscovery.provider_package_identifier,
+        ].filter(Boolean).join('-').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 80);
+        product = await createProduct({
+          family_id: family.id,
+          code,
+          name: setupName.trim(),
+          currency: setupDiscovery.currency ?? 'NGN',
+          service_mode: setupDiscovery.service_mode,
+          is_active: setupAvailable,
+          network_identifier: setupDiscovery.network_identifier ?? setupDiscovery.provider_network_identifier,
+          denomination: setupDiscovery.denomination,
+          validity_days: setupDiscovery.validity_days,
+          card_country: setupDiscovery.card_country,
+          card_format: setupDiscovery.card_format,
+          service_identifier: setupDiscovery.provider_service_identifier,
+        });
+      }
+
+      await mapDiscovery(setupDiscovery.id, { product_id: product.id });
+
+      if (setupAvailable && !product.is_active) {
+        await updateProduct(product.id, { is_active: true });
+        product = { ...product, is_active: true };
+      }
+
+      const payload = {
+        currency: setupDiscovery.currency ?? product.currency ?? 'NGN',
+        pricing_method: 'fixed_amount' as const,
+        fixed_amount: amount,
+        fixed_fee: null,
+        percentage: null,
+        rate: null,
+        effective_from: new Date().toISOString(),
+        effective_until: null,
+        evidence_note: 'Configured from synchronized provider discovery.',
+      };
+      await createPrice({ ...payload, product_id: product.id });
+
+      setSetupDiscovery(null);
+      setNotice(`${product.name} was saved and ${setupAvailable ? 'made available to customers' : 'saved without customer availability'}.`);
+      retry();
+    } catch (cause: unknown) {
+      setSetupError(presentAdminError(
+        cause,
+        'The discovered product could not be set up completely.',
+      ).message);
+    } finally {
+      setSetupSaving(false);
+    }
+  };
 
   const editPrice = (product: CustomerProduct) => {
     const applicablePrices = currentPrices(pricesForProduct(product, data.prices));
@@ -686,6 +822,38 @@ function ProductsPage() {
     }
   };
 
+  const syncProviderCatalogue = async () => {
+    if (!canMutate || syncSaving || !selectedSyncCapability) return;
+    setSyncSaving(true);
+    setSyncMutationError(null);
+    setNotice(null);
+    try {
+      const run = await triggerSync({
+        provider_code: selectedSyncCapability.provider_code,
+        family_code: selectedSyncCapability.family_code,
+        network: categoryId === 'data' ? syncNetwork.trim() || null : null,
+      });
+      if (run.status !== 'succeeded') {
+        setSyncMutationError(presentAdminError(
+          run.error_summary,
+          `Catalogue synchronization ended with status: ${syncStatusLabel(run.status)}.`,
+        ));
+        return;
+      }
+      setNotice(
+        `Catalogue synchronized. ${run.added_count} discoveries added, ${run.updated_count} updated.`,
+      );
+      retry();
+    } catch (cause: unknown) {
+      setSyncMutationError(presentAdminError(
+        cause,
+        'Provider catalogue synchronization could not be started.',
+      ));
+    } finally {
+      setSyncSaving(false);
+    }
+  };
+
   const runSync = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (
@@ -739,6 +907,37 @@ function ProductsPage() {
           <button type="button" className="products-button" onClick={retry} disabled={loading}>Refresh</button>
         </>}
       />
+
+      <section className="products-workspace-summary" aria-label="Provider catalogue availability">
+        <div>
+          <span>Provider availability</span>
+          <strong>
+            {data.providerSetup
+              ? `${data.providerSetup.providers.filter((provider) => provider.is_active).length} active / ${data.providerSetup.providers.length}`
+              : 'Loading'}
+          </strong>
+        </div>
+        <div>
+          <span>Last catalogue update</span>
+          <strong>
+            {data.providerSetup
+              ? formatDate(data.providerSetup.providers
+                .map((provider) => provider.last_catalogue_sync_at)
+                .filter((value): value is string => Boolean(value))
+                .sort()
+                .slice(-1)[0] ?? null)
+              : 'Loading'}
+          </strong>
+        </div>
+        <button
+          type="button"
+          className="products-button products-primary"
+          disabled={!canMutate || syncSaving || !selectedSyncCapability?.runtime_configuration_ready}
+          onClick={() => void syncProviderCatalogue()}
+        >
+          {syncSaving ? 'Synchronizing…' : 'Sync provider catalogue'}
+        </button>
+      </section>
 
       {notice && <AdminFeedback kind="success" message={notice} />}
       {error && (
@@ -816,7 +1015,7 @@ function ProductsPage() {
           </div>
         )}
 
-        {categoryId !== 'airtime' && categoryId !== 'data' && providerOptions.length > 0 && (
+        {providerOptions.length > 0 && (
           <label className="products-provider-filter">
             <span>Provider</span>
             <select
@@ -834,7 +1033,7 @@ function ProductsPage() {
           <div className="products-state" role="status">Loading products…</div>
         ) : error ? (
           <div className="products-state">Products could not be loaded. Use Retry to try again.</div>
-        ) : visibleProducts.length === 0 ? (
+        ) : visibleProducts.length === 0 && visibleDiscoveries.length === 0 ? (
           <div className="products-empty">
             <strong>
               {categoryId === 'airtime' || categoryId === 'data'
@@ -862,6 +1061,42 @@ function ProductsPage() {
                 </tr>
               </thead>
               <tbody>
+                {visibleDiscoveries.map((discovery) => {
+                  const providerPrice = typeof discovery.source_metadata.provider_reported_catalogue_price === 'string'
+                    ? discovery.source_metadata.provider_reported_catalogue_price
+                    : null;
+                  const currency = typeof discovery.source_metadata.provider_reported_currency === 'string'
+                    ? discovery.source_metadata.provider_reported_currency
+                    : discovery.currency ?? 'NGN';
+                  const network = normalizeNetwork(discovery.network_identifier ?? discovery.provider_network_identifier);
+                  return (
+                    <tr key={`discovery-${discovery.id}`}>
+                      <td>
+                        <strong>{discovery.provider_package_name ?? discovery.provider_package_identifier}</strong>
+                        <small>
+                          {network ? `${DEFAULT_NETWORKS.find((item) => item.id === network)?.label ?? network} · ` : ''}
+                          {discovery.denomination ?? discovery.family_code}
+                        </small>
+                      </td>
+                      <td>{discovery.provider_name}<small>{discovery.provider_code}</small></td>
+                      <td>{providerPrice ? formatNaira(providerPrice, currency) : 'Not returned'}</td>
+                      <td>Not set</td>
+                      <td>
+                        <span className="products-status is-unavailable">Available from provider</span>
+                        {!discovery.is_available && <small>Provider product unavailable</small>}
+                      </td>
+                      <td className="products-actions">
+                        <button
+                          type="button"
+                          className="products-button products-primary"
+                          onClick={() => openDiscoverySetup(discovery)}
+                        >
+                          Set up
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
                 {visibleProducts.map((product) => {
                   const productVariants = variantsForProduct(product, data.variants);
                   const availability = productAvailability(
@@ -1221,6 +1456,104 @@ function ProductsPage() {
               in the authorized <Link to="/provider-costs">provider-cost records</Link>.
             </p>
           </div>
+        )}
+      </Modal>
+
+      <Modal
+        open={setupDiscovery !== null}
+        title={setupDiscovery ? `Set up product · ${setupDiscovery.provider_package_name ?? setupDiscovery.provider_package_identifier}` : 'Set up product'}
+        closeDisabled={setupSaving}
+        onClose={() => { setSetupDiscovery(null); setSetupError(null); }}
+        className="products-edit-drawer"
+      >
+        {setupDiscovery && (
+          <form className="products-edit-drawer-content" onSubmit={(event) => void saveDiscoverySetup(event)}>
+            {setupError && <div className="products-error" role="alert">{setupError}</div>}
+            <section className="products-edit-section">
+              <h3>Product information</h3>
+              <dl className="products-detail-grid">
+                <div><dt>Provider</dt><dd>{setupDiscovery.provider_name}</dd></div>
+                <div><dt>Category</dt><dd>{setupDiscovery.family_code}</dd></div>
+                <div><dt>Network/service</dt><dd>{setupDiscovery.network_identifier ?? setupDiscovery.provider_network_identifier ?? 'Not assigned'}</dd></div>
+                <div><dt>Provider product ID</dt><dd>{setupDiscovery.provider_package_identifier}</dd></div>
+              </dl>
+              <label>
+                <span>Customer-facing product name</span>
+                <input
+                  value={setupName}
+                  onChange={(event) => setSetupName(event.target.value)}
+                  maxLength={120}
+                  required
+                />
+              </label>
+            </section>
+
+            <section className="products-edit-section">
+              <h3>Provider price</h3>
+              <p className="products-info">Provider-returned prices are read-only and are not acquisition cost evidence.</p>
+              {typeof setupDiscovery.source_metadata.provider_reported_catalogue_price === 'string'
+                ? (
+                  <div className="products-cost-summary">
+                    <span>Provider price</span>
+                    <strong>
+                      {formatNaira(
+                        setupDiscovery.source_metadata.provider_reported_catalogue_price,
+                        typeof setupDiscovery.source_metadata.provider_reported_currency === 'string'
+                          ? setupDiscovery.source_metadata.provider_reported_currency
+                          : setupDiscovery.currency ?? 'NGN',
+                      )}
+                    </strong>
+                  </div>
+                )
+                : <p className="products-info">The provider did not return a usable price for this product.</p>}
+            </section>
+
+            <section className="products-edit-section">
+              <h3>CosmozPay selling price</h3>
+              <label>
+                <span>Customer selling price (₦)</span>
+                <input
+                  type="number"
+                  min="0.01"
+                  step="0.01"
+                  value={setupSellingPrice}
+                  onChange={(event) => setSetupSellingPrice(event.target.value)}
+                  required
+                />
+              </label>
+              {setupSellingPrice && (() => {
+                const providerValue = setupDiscovery.source_metadata.provider_reported_catalogue_price;
+                const providerAmount = typeof providerValue === 'string' ? Number(providerValue) : null;
+                const sellingAmount = Number(setupSellingPrice);
+                if (providerAmount !== null && Number.isFinite(providerAmount) && Number.isFinite(sellingAmount)) {
+                  return (
+                    <div className="products-margin-summary">
+                      <span>Difference from provider price</span>
+                      <strong>{formatNaira((sellingAmount - providerAmount).toFixed(2), 'NGN')}</strong>
+                    </div>
+                  );
+                }
+                return null;
+              })()}
+              <label className="products-toggle-row">
+                <span>Make available to customers</span>
+                <input
+                  type="checkbox"
+                  checked={setupAvailable}
+                  onChange={(event) => setSetupAvailable(event.target.checked)}
+                />
+              </label>
+            </section>
+
+            <div className="products-form-actions">
+              <button type="button" className="products-button" disabled={setupSaving} onClick={() => setSetupDiscovery(null)}>
+                Cancel
+              </button>
+              <button type="submit" className="products-button products-primary" disabled={setupSaving}>
+                {setupSaving ? 'Saving…' : 'Save and make available'}
+              </button>
+            </div>
+          </form>
         )}
       </Modal>
 

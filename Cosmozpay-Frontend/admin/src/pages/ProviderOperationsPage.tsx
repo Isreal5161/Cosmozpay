@@ -5,6 +5,7 @@ import AdminFeedback, { presentAdminError, type AdminErrorPresentation } from '.
 import {
   fetchFamilies,
   fetchProducts,
+  triggerSync,
   type AdminPage,
   type CustomerProduct,
   type ProductFamily,
@@ -115,6 +116,7 @@ function ProviderOperationsPage() {
   const [providerFormOpen, setProviderFormOpen] = useState(false);
   const [initializingProviders, setInitializingProviders] = useState(false);
   const [testingProvider, setTestingProvider] = useState<string | null>(null);
+  const [syncingProvider, setSyncingProvider] = useState<string | null>(null);
   const [changingProvider, setChangingProvider] = useState<string | null>(null);
   const [sogoApprovalReference, setSogoApprovalReference] = useState('');
   const [providerDraft, setProviderDraft] = useState<{
@@ -275,6 +277,44 @@ function ProviderOperationsPage() {
       setError(presentAdminError(cause, 'Provider identities could not be initialized. Refresh and try again.'));
     } finally {
       setInitializingProviders(false);
+    }
+  }
+
+  async function syncProviderCatalogue(provider: ProviderSetup) {
+    if (!provider.id || syncingProvider) return;
+    if (!provider.is_active || !provider.catalogue_sync_eligible || provider.catalogue_categories.length === 0) {
+      setError(presentAdminError(
+        { detail: 'Provider catalogue synchronization is not eligible.' },
+        `${provider.name} catalogue synchronization is not currently eligible.`,
+      ));
+      return;
+    }
+    setSyncingProvider(provider.code);
+    setError(null);
+    setMessage(null);
+    try {
+      const runs = [];
+      for (const familyCode of provider.catalogue_categories) {
+        const run = await triggerSync({
+          provider_code: provider.code,
+          family_code: familyCode,
+        });
+        runs.push(run);
+      }
+      const failed = runs.find((run) => run.status !== 'succeeded');
+      if (failed) {
+        setError(presentAdminError(
+          failed.error_summary,
+          `${provider.name} catalogue synchronization did not complete successfully.`,
+        ));
+      } else {
+        setMessage(`${provider.name} catalogue synchronized successfully. Products are refreshable in the Product Catalogue.`);
+      }
+      setReload((value) => value + 1);
+    } catch (cause) {
+      setError(presentAdminError(cause, `${provider.name} catalogue synchronization could not be started.`));
+    } finally {
+      setSyncingProvider(null);
     }
   }
 
@@ -722,6 +762,21 @@ function ProviderOperationsPage() {
                       {testingProvider === provider.code ? 'Testing…' : 'Test connection'}
                     </button>
                     {!provider.runtime_configuration_ready && <small>Configure the required backend environment variables before testing.</small>}
+                  </div>
+                )}
+                {canEdit && provider.catalogue_categories.length > 0 && (
+                  <div className="provider-operations-actions">
+                    <button
+                      className="provider-operations-secondary"
+                      type="button"
+                      disabled={!provider.is_active || !provider.catalogue_sync_eligible || syncingProvider !== null}
+                      onClick={() => void syncProviderCatalogue(provider)}
+                    >
+                      {syncingProvider === provider.code ? 'Synchronizing…' : 'Sync catalogue'}
+                    </button>
+                    {(!provider.is_active || !provider.catalogue_sync_eligible) && (
+                      <small>Catalogue synchronization requires an active, eligible production provider.</small>
+                    )}
                   </div>
                 )}
                 {canEdit && provider.activation_supported && (

@@ -23,10 +23,10 @@ describe('Admin sidebar navigation', () => {
 
     render(<MemoryRouter><Sidebar /></MemoryRouter>);
 
-    expect(screen.getAllByRole('link')).toHaveLength(22);
+    expect(screen.getAllByRole('link')).toHaveLength(21);
     expect(screen.getByRole('navigation', { name: 'Primary navigation' })).toBeTruthy();
-    expect(screen.getByRole('heading', { name: 'Catalogue' })).toBeTruthy();
-    expect(screen.getByRole('heading', { name: 'Provider operations' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Products & Pricing' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Providers' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
     await waitFor(() => expect(logout).toHaveBeenCalledOnce());
   });

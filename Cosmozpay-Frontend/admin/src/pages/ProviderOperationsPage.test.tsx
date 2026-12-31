@@ -7,7 +7,11 @@ import * as operations from '../services/adminProviderOperations';
 import ProviderOperationsPage from './ProviderOperationsPage';
 
 vi.mock('../auth/AdminAuthContext', () => ({ useAdminAuth: vi.fn() }));
-vi.mock('../services/adminCatalogue', () => ({ fetchFamilies: vi.fn(), fetchProducts: vi.fn() }));
+vi.mock('../services/adminCatalogue', () => ({
+  fetchFamilies: vi.fn(),
+  fetchProducts: vi.fn(),
+  triggerSync: vi.fn(),
+}));
 vi.mock('../services/adminProviderOperations', () => ({
   activateProvider: vi.fn(),
   createProvider: vi.fn(),
@@ -27,6 +31,7 @@ vi.mock('../services/adminProviderOperations', () => ({
 const auth = vi.mocked(useAdminAuth);
 const fetchFamilies = vi.mocked(catalogue.fetchFamilies);
 const fetchProducts = vi.mocked(catalogue.fetchProducts);
+const triggerSync = vi.mocked(catalogue.triggerSync);
 const createProvider = vi.mocked(operations.createProvider);
 const configureProviderEnvironment = vi.mocked(operations.configureProviderEnvironment);
 const attestSogoPartnerApproval = vi.mocked(operations.attestSogoPartnerApproval);
@@ -142,6 +147,25 @@ describe('Admin Provider Operations experience', () => {
       status: 'verified',
       verified_at: '2026-01-01T00:00:00Z',
       check_type: 'non_transactional_authentication_and_api_access',
+    });
+    triggerSync.mockReset().mockResolvedValue({
+      id: 'sync-1',
+      provider_id: providerId,
+      provider_code: provider.code,
+      provider_name: provider.name,
+      product_family_id: 'family-1',
+      product_family_code: 'airtime',
+      product_family_name: 'Airtime',
+      trigger_source: 'admin',
+      initiated_by: 'admin-1',
+      status: 'succeeded',
+      started_at: '2026-01-01T00:00:00Z',
+      completed_at: '2026-01-01T00:01:00Z',
+      added_count: 1,
+      updated_count: 0,
+      deactivated_count: 0,
+      error_summary: null,
+      failure_code: null,
     });
     mapDiscovery.mockReset().mockResolvedValue(undefined);
     fetchProviderComparison.mockReset().mockResolvedValue(comparison);

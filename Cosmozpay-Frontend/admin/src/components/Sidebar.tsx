@@ -7,7 +7,7 @@ const navigationGroups = [
     links: [{ to: '/', label: 'Dashboard' }],
   },
   {
-    label: 'Customer operations',
+    label: 'Customers',
     links: [
       { to: '/users', label: 'Users' },
       { to: '/wallet', label: 'Wallet' },
@@ -17,20 +17,19 @@ const navigationGroups = [
     ],
   },
   {
-    label: 'Catalogue',
+    label: 'Products & Pricing',
     links: [
-      { to: '/products', label: 'Product Catalogue' },
-      { to: '/provider-costs', label: 'Provider Pricing' },
+      { to: '/products', label: 'Products' },
     ],
   },
   {
-    label: 'Provider operations',
+    label: 'Providers',
     links: [
       { to: '/provider-operations', label: 'Provider Connections' },
     ],
   },
   {
-    label: 'Risk & support',
+    label: 'Other administration',
     links: [
       { to: '/kyc', label: 'KYC' },
       { to: '/fraud', label: 'Fraud' },

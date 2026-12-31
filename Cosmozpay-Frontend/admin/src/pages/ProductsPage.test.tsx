@@ -9,6 +9,7 @@ import * as operations from '../services/adminProviderOperations';
 vi.mock('../auth/AdminAuthContext', () => ({ useAdminAuth: vi.fn() }));
 vi.mock('../services/adminCatalogue', () => ({
   createPrice: vi.fn(),
+  createProduct: vi.fn(),
   fetchFamilies: vi.fn(),
   fetchPrices: vi.fn(),
   fetchProducts: vi.fn(),
@@ -20,7 +21,10 @@ vi.mock('../services/adminCatalogue', () => ({
   updateProduct: vi.fn(),
 }));
 vi.mock('../services/adminProviderOperations', () => ({
+  fetchDiscoveries: vi.fn(),
   fetchProviderComparison: vi.fn(),
+  fetchProviderSetup: vi.fn(),
+  mapDiscovery: vi.fn(),
 }));
 
 const adminAuth = vi.mocked(useAdminAuth);
@@ -31,10 +35,14 @@ const fetchSyncCapabilities = vi.mocked(catalogue.fetchSyncCapabilities);
 const fetchSyncRuns = vi.mocked(catalogue.fetchSyncRuns);
 const fetchVariants = vi.mocked(catalogue.fetchVariants);
 const createPrice = vi.mocked(catalogue.createPrice);
+const createProduct = vi.mocked(catalogue.createProduct);
 const revisePrice = vi.mocked(catalogue.revisePrice);
 const triggerSync = vi.mocked(catalogue.triggerSync);
 const updateProduct = vi.mocked(catalogue.updateProduct);
 const fetchProviderComparison = vi.mocked(operations.fetchProviderComparison);
+const fetchDiscoveries = vi.mocked(operations.fetchDiscoveries);
+const fetchProviderSetup = vi.mocked(operations.fetchProviderSetup);
+const mapDiscovery = vi.mocked(operations.mapDiscovery);
 
 const family: catalogue.ProductFamily = {
   id: 'family-airtime',
@@ -155,6 +163,69 @@ const providerComparison: operations.ProviderComparison = {
   }],
 };
 
+const discovery: operations.CatalogueDiscovery = {
+  id: 'discovery-glo',
+  provider_id: 'provider-1',
+  provider_code: 'aidapay',
+  provider_name: 'AidaPay',
+  family_id: family.id,
+  family_code: 'airtime',
+  provider_package_identifier: 'glo-airtime',
+  provider_package_name: 'Airtime Glo',
+  provider_service_identifier: null,
+  provider_network_identifier: 'glo',
+  service_mode: 'fixed_package',
+  network_identifier: 'glo',
+  currency: 'NGN',
+  denomination: '100',
+  validity_days: null,
+  card_country: null,
+  card_format: null,
+  source_metadata: {
+    provider_reported_catalogue_price: '450.00',
+    provider_reported_currency: 'NGN',
+  },
+  is_available: true,
+  status: 'awaiting_review',
+  mapped_product_id: null,
+  first_seen_at: '2026-01-01T00:00:00Z',
+  last_seen_at: '2026-01-01T00:00:00Z',
+};
+
+const providerSetup: operations.ProviderSetupResponse = {
+  providers: [{
+    id: 'provider-1',
+    code: 'aidapay',
+    name: 'AidaPay',
+    category: 'VTU',
+    status: 'active',
+    is_active: true,
+    environment: 'production',
+    supported_categories: ['Airtime', 'Data'],
+    catalogue_categories: ['airtime', 'data'],
+    connection_test_supported: true,
+    health_status: 'healthy',
+    connection_evidence_current: true,
+    last_checked_at: '2026-01-01T00:00:00Z',
+    last_successful_check_at: '2026-01-01T00:00:00Z',
+    last_failed_check_at: null,
+    last_catalogue_sync_at: '2026-01-01T00:00:00Z',
+    last_catalogue_sync_status: 'succeeded',
+    runtime_configuration_ready: true,
+    production_endpoint_validated: true,
+    production_readiness_ready: true,
+    catalogue_retrieval_ready: true,
+    catalogue_sync_eligible: true,
+    activation_supported: true,
+    partner_approval_required: false,
+    sandbox_fallback_blocked: true,
+    unsupported_integration: false,
+    missing_configuration: [],
+    configuration_notes: [],
+  }],
+  service_integrations: [],
+};
+
 const syncRun: catalogue.SyncRun = {
   id: 'run-1',
   provider_id: 'provider-1',
@@ -273,6 +344,10 @@ describe('Admin Products experience', () => {
     createPrice.mockReset().mockResolvedValue(sellingPrice);
     triggerSync.mockReset().mockResolvedValue(syncRun);
     fetchProviderComparison.mockReset().mockResolvedValue(providerComparison);
+    fetchDiscoveries.mockReset().mockResolvedValue(page([]));
+    fetchProviderSetup.mockReset().mockResolvedValue(providerSetup);
+    createProduct.mockReset().mockResolvedValue(product);
+    mapDiscovery.mockReset().mockResolvedValue(undefined);
   });
 
   afterEach(() => cleanup());
@@ -441,13 +516,94 @@ describe('Admin Products experience', () => {
     ));
   });
 
+  it('loads discovered provider products when the customer catalogue is empty', async () => {
+    fetchProducts.mockResolvedValue(page([]));
+    fetchVariants.mockResolvedValue(page([]));
+    fetchPrices.mockResolvedValue(page([]));
+    fetchDiscoveries.mockResolvedValue(page([discovery]));
+    renderPage();
+
+    expect(await screen.findByText('Airtime Glo')).toBeTruthy();
+    expect(screen.getByText('Available from provider')).toBeTruthy();
+    expect(screen.getByText('₦450.00')).toBeTruthy();
+  });
+
+  it('sets up a discovered product through existing create, map and price operations', async () => {
+    fetchProducts.mockResolvedValue(page([]));
+    fetchVariants.mockResolvedValue(page([]));
+    fetchPrices.mockResolvedValue(page([]));
+    fetchDiscoveries.mockResolvedValue(page([discovery]));
+    const discoveredProduct = {
+      ...product,
+      id: 'product-glo',
+      code: 'glo-airtime',
+      name: 'Airtime Glo',
+      network_identifier: 'glo',
+    };
+    createProduct.mockResolvedValue(discoveredProduct);
+    renderPage();
+
+    expect((await screen.findAllByText('Airtime Glo')).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Set up' }));
+    const dialog = screen.getByRole('dialog', { name: 'Set up product · Airtime Glo' });
+    fireEvent.change(within(dialog).getByLabelText('Customer selling price (₦)'), {
+      target: { value: '500.00' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save and make available' }));
+
+    await waitFor(() => expect(createProduct).toHaveBeenCalledWith(
+      expect.objectContaining({
+        family_id: family.id,
+        name: 'Airtime Glo',
+        currency: 'NGN',
+        network_identifier: 'glo',
+      }),
+    ));
+    expect(mapDiscovery).toHaveBeenCalledWith(discovery.id, { product_id: discoveredProduct.id });
+    expect(createPrice).toHaveBeenCalledWith(
+      expect.objectContaining({
+        product_id: discoveredProduct.id,
+        fixed_amount: '500.00',
+      }),
+    );
+  });
+
+  it('reuses an existing matching customer product instead of creating a duplicate', async () => {
+    const existing = {
+      ...product,
+      id: 'product-glo-existing',
+      code: 'glo-airtime',
+      name: 'Airtime Glo',
+      network_identifier: 'glo',
+      denomination: '100',
+    };
+    fetchProducts.mockResolvedValue(page([existing]));
+    fetchVariants.mockResolvedValue(page([]));
+    fetchPrices.mockResolvedValue(page([]));
+    fetchDiscoveries.mockResolvedValue(page([discovery]));
+    renderPage();
+
+    expect((await screen.findAllByText('Airtime Glo')).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Set up' }));
+    const dialog = screen.getByRole('dialog', { name: 'Set up product · Airtime Glo' });
+    fireEvent.change(within(dialog).getByLabelText('Customer selling price (₦)'), {
+      target: { value: '500.00' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save and make available' }));
+
+    await waitFor(() => expect(mapDiscovery).toHaveBeenCalledWith(discovery.id, {
+      product_id: existing.id,
+    }));
+    expect(createProduct).not.toHaveBeenCalled();
+  });
+
   it('searches products and providers in the catalogue', async () => {
     renderPage();
     await screen.findByText('MTN 100');
     fireEvent.change(screen.getByPlaceholderText('Search products or providers'), {
       target: { value: 'AidaPay' },
     });
-    expect(await screen.findByText('AidaPay')).toBeTruthy();
+    expect((await screen.findAllByText('AidaPay')).length).toBeGreaterThan(0);
     fireEvent.change(screen.getByPlaceholderText('Search products or providers'), {
       target: { value: 'not-a-real-product' },
     });
@@ -598,7 +754,7 @@ describe('Admin Products experience', () => {
     renderPage();
     fireEvent.click(screen.getByRole('button', { name: 'Provider details and synchronization' }));
 
-    expect(await screen.findByText('AidaPay')).toBeTruthy();
+    expect((await screen.findAllByText('AidaPay')).length).toBeGreaterThan(0);
     expect(screen.getByText('Failed')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Run provider sync' }));
 
